@@ -74,7 +74,11 @@ function collectR2Manifest(
       for (const question of paper.qs) {
         const key = typeof question?.img === "string" ? question.img : "";
         if (!key) continue;
-        const current = references.get(key) ?? {
+        const current: {
+          key: string;
+          referencedBy: string[];
+          hasSettingsRecord: boolean;
+        } = references.get(key) ?? {
           key,
           referencedBy: [],
           hasSettingsRecord: false,
@@ -109,7 +113,8 @@ export async function GET() {
       return privateJson({ error: "Not found." }, 404);
     }
 
-    if (!env.DB) {
+    const db = env.DB;
+    if (!db) {
       return privateJson(
         { error: "Database export is temporarily unavailable." },
         503,
@@ -119,11 +124,11 @@ export async function GET() {
     // One D1 batch keeps the six SELECT statements together. Every query is
     // bounded; exceeding the bound rejects the export instead of truncating it.
     const statements = TABLES.map((table) =>
-      env.DB.prepare(
+      db.prepare(
         'SELECT * FROM "' + table + '" LIMIT ' + (MAX_ROWS_PER_TABLE + 1),
       ),
     );
-    const results = await env.DB.batch(statements);
+    const results = await db.batch(statements);
 
     if (results.length !== TABLES.length) {
       throw new Error("Incomplete D1 batch result.");
