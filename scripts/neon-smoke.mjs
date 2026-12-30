@@ -7,15 +7,30 @@ const sql = neon(url);
 const connectivity = await sql`select 1::int as ok`;
 if (Number(connectivity[0]?.ok) !== 1) throw new Error("Neon SELECT 1 failed.");
 
-const required = ["papers", "arena_settings", "attempts", "owner", "practice", "rooms"];
-const rows = await sql`
-  select table_name
-  from information_schema.tables
-  where table_schema = 'public'
-    and table_name = any(${required})
-`;
-const found = new Set(rows.map((row) => row.table_name));
-const missing = required.filter((name) => !found.has(name));
-if (missing.length) throw new Error("Missing Neon tables: " + missing.join(", "));
+const expected = {
+  papers: { id: "text", data: "jsonb", live: "integer" },
+  arena_settings: { id: "text", value: "jsonb" },
+  attempts: { id: "text", pid: "text", uid: "text", answers: "jsonb", score: "integer" },
+  owner: { id: "bigint", uid: "text" },
+  practice: { id: "text", pid: "text", uid: "text", answers: "jsonb", score: "integer" },
+  rooms: { code: "text", pid: "text", host: "text", guest: "text", items: "jsonb" },
+};
 
-console.log("Neon connectivity OK; required tables present:", required.join(", "));
+const rows = await sql`
+  select table_name, column_name, data_type
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = any(${Object.keys(expected)})
+`;
+const actual = new Map(rows.map((row) => [row.table_name + "." + row.column_name, row.data_type]));
+const missing = [];
+for (const [table, columns] of Object.entries(expected)) {
+  for (const [column, type] of Object.entries(columns)) {
+    const got = actual.get(table + "." + column);
+    if (!got) missing.push(table + "." + column + " (missing)");
+    else if (got !== type) missing.push(table + "." + column + " (expected " + type + ", got " + got + ")");
+  }
+}
+if (missing.length) throw new Error("Neon schema mismatch: " + missing.join(", "));
+
+console.log("Neon connectivity and JEE Arena schema checks passed.");
