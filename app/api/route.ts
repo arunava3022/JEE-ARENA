@@ -11,6 +11,19 @@ export async function POST(r){
  if(!user)return Response.json({error:'Sign in to JEE Arena'},{status:401})
  if(r.headers.get('content-type')!=='application/json'||r.headers.get('sec-fetch-site')==='cross-site')return fail('Open JEE Arena in a separate tab and try again.')
  const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),db=createD1Compat(env.DATABASE_URL),sql=(s,...v)=>db.prepare(s).bind(...v)
+ if(op==='health'){
+ try{
+ const check=await sql('select 1 as ok').first()
+ if(Number(check?.ok)!==1)throw new Error('Neon query failed')
+ const tables=(await sql("select table_name from information_schema.tables where table_schema='public' and table_type='BASE TABLE'").all()).results.map(x=>x.table_name)
+ const required=['arena_settings','attempts','owner','papers','practice','rooms']
+ const missing=required.filter(t=>!tables.includes(t))
+ if(missing.length)return Response.json({ok:false,database:'connected',missing},{status:503,headers:{'Cache-Control':'no-store'}})
+ return json({ok:true,database:'connected',adapter:'postgresql',tables:required})
+ }catch(error){
+ return Response.json({ok:false,error:'Neon database unavailable',detail:String(error?.message||error)},{status:503,headers:{'Cache-Control':'no-store'}})
+ }
+ }
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user.email.trim().toLowerCase()))
  const owner=r.headers.get("x-arena-mode")!=="student" && Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4'
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
