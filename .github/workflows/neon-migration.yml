@@ -25,7 +25,8 @@ jobs:
 
   neon-smoke:
     runs-on: ubuntu-latest
-    if: ${{ secrets.DATABASE_URL != '' }}
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,6 +35,5 @@ jobs:
           cache: npm
       - run: npm run install:ci
       - name: Verify Neon connectivity and required schema
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        if: ${{ env.DATABASE_URL != '' }}
         run: node scripts/neon-smoke.mjs
