@@ -380,7 +380,7 @@ export async function POST(r){
  aid=active.id
  }else aid=practiceId
  }else if(op==='start'&&(!data.opens||Date.now()>=data.opens)&&(!data.closes||Date.now()<data.closes))await sql('insert or ignore into attempts select ?,?,?,?,?,?,null from papers where id=? and live=1',aid,id,u,name,Math.min(data.closes||Infinity,Date.now()+data.min*60000),'{}',id).run()
- let row=await sql('select * from '+table+' where id=? and uid=? and pid=?',aid,u,id).first()
+ const row=await sql('select * from '+table+' where id=? and uid=? and pid=?',aid,u,id).first()
  if(!row&&data.opens>Date.now())return fail('This test has not opened yet.')
  if(!row&&data.closes&&data.closes<=Date.now())return fail('This test has closed.')
  if(!row)return fail(paper.live===2?'New attempts are paused.':'Start the test first')
