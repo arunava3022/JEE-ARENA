@@ -38,16 +38,22 @@ function sqliteJsonPath(path: string) {
 /** Translate the JSON expressions used by the legacy D1 API. */
 export function translateSqliteSql(statement: string) {
   let sql = statement;
-  // json_each(array, '$.path') alias -> jsonb_array_elements(...) AS alias(value)
+  // SQLite json_each supports both arrays and objects and exposes key/value/type.
+  // Use a lateral union so PostgreSQL preserves that behavior for both JSON shapes.
+  const lateralEach = (expression: string, alias: string) => {
+    const target = "(" + expression.trim() + ")::jsonb";
+    const typeOf = (value: string) =>
+      "CASE jsonb_typeof(" + value + ") WHEN 'object' THEN 'object' WHEN 'array' THEN 'array' WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (" + value + ")::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END WHEN 'boolean' THEN CASE WHEN (" + value + ")::text = 'true' THEN 'true' ELSE 'false' END ELSE 'null' END";
+    return "LATERAL (SELECT o.key, o.value, " + typeOf("o.value") + " AS type FROM jsonb_each(CASE WHEN jsonb_typeof(" + target + ") = 'object' THEN " + target + " ELSE '{}'::jsonb END) AS o UNION ALL SELECT (a.ordinality - 1)::text AS key, a.value, " + typeOf("a.value") + " AS type FROM jsonb_array_elements(CASE WHEN jsonb_typeof(" + target + ") = 'array' THEN " + target + " ELSE '[]'::jsonb END) WITH ORDINALITY AS a(value, ordinality)) AS " + alias;
+  };
   sql = sql.replace(
-    /json_each\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)\s+(\w+)/gi,
+    /json_each\\(\\s*([^,()]+)\\s*,\\s*'((?:\\$)(?:\\.[A-Za-z0-9_-]+)*)'\\s*\\)\\s+(\\w+)/gi,
     (_m, expression: string, path: string, alias: string) =>
-      "jsonb_array_elements((" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "') AS " + alias + "(value)",
+      lateralEach("(" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "'", alias),
   );
   sql = sql.replace(
-    /json_each\(\s*([^,()]+)\s*\)\s+(\w+)/gi,
-    (_m, expression: string, alias: string) =>
-      "jsonb_array_elements((" + expression.trim() + ")::jsonb) AS " + alias + "(value)",
+    /json_each\\(\\s*([^,()]+)\\s*\\)\\s+(\\w+)/gi,
+    (_m, expression: string, alias: string) => lateralEach(expression, alias),
   );
   sql = sql.replace(
     /json_extract\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
