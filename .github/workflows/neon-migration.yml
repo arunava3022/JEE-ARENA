@@ -1,5 +1,5 @@
 name: Neon migration verification
-# Re-run after DATABASE_URL repository secret is configured.
+# Trigger a fresh build and Neon smoke test after secret configuration.
 
 on:
   push:
