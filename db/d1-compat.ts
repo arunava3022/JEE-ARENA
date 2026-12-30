@@ -25,32 +25,66 @@ function postgresPlaceholders(statement: string) {
   return out;
 }
 
+function sqliteJsonPath(path: string) {
+  if (path === "$") return "{}";
+  const parts = path.replace(/^\$\.?/, "").split(".").filter(Boolean);
+  if (parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) {
+    throw new Error("Unsupported SQLite JSON path: " + path);
+  }
+  return "{" + parts.join(",") + "}";
+}
+
+/**
+ * Translate the scalar SQLite JSON expressions used by the legacy API.
+ * Table-valued json_each/json_tree need query-specific rewrites and are
+ * intentionally rejected rather than silently generating incorrect SQL.
+ */
+export function translateSqliteSql(statement: string) {
+  if (/\bjson_(each|tree)\s*\(/i.test(statement)) {
+    throw new Error("SQLite json_each/json_tree requires an explicit PostgreSQL query rewrite.");
+  }
+
+  let sql = statement;
+  // SQLite JSON scalar extraction. The supported path is a literal '$.a.b'.
+  sql = sql.replace(
+    /json_extract\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
+    (_match, expression: string, path: string) =>
+      "(" + expression.trim() + " #>> '" + sqliteJsonPath(path) + "')",
+  );
+  sql = sql.replace(/json_array_length\(\s*([^()]+)\s*\)/gi, "jsonb_array_length(($1)::jsonb)");
+  sql = sql.replace(/json_remove\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
+    (_match, expression: string, path: string) =>
+      "((" + expression.trim() + ")::jsonb #- '" + sqliteJsonPath(path) + "')");
+  sql = sql.replace(/instr\(\s*([^,()]+)\s*,\s*([^()]+)\s*\)/gi, "strpos($1, $2)");
+  sql = sql.replace(/\bINSERT\s+OR\s+IGNORE\s+INTO\b/gi, "INSERT INTO");
+  sql = sql.replace(/\bINSERT\s+OR\s+REPLACE\s+INTO\b/gi, "INSERT INTO");
+  return sql;
+}
+
 function addReturningForChangeCount(statement: string) {
   const trimmed = statement.trim().replace(/;$/, "");
-  if (/\\bRETURNING\\b/i.test(trimmed)) return trimmed;
-  if (/^\\s*(INSERT|UPDATE|DELETE)\\b/i.test(trimmed)) {
-    return trimmed + " RETURNING 1 AS \"__d1_changed\"";
+  if (/\bRETURNING\b/i.test(trimmed)) return trimmed;
+  if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(trimmed)) {
+    return trimmed + ' RETURNING 1 AS "__d1_changed"';
   }
   return trimmed;
 }
 
 /**
- * Incremental D1-shaped adapter for Neon.
- *
- * Supports positional ? parameters and the prepare/bind/first/all/run
- * interface. run() appends RETURNING so callers can inspect affected-row
- * counts in the D1-compatible meta.changes field.
- *
- * This is deliberately not advertised as a complete SQLite translator:
- * SQLite JSON table functions, INSERT OR REPLACE/IGNORE, and D1 batch
- * transactions still require explicit PostgreSQL rewrites.
+ * Incremental D1-shaped adapter for Neon. This supports common scalar JSON
+ * expressions, but is not a full SQLite-to-PostgreSQL transpiler. In
+ * particular, INSERT OR IGNORE/REPLACE need conflict targets and json_each
+ * plus D1 batch transactions still require explicit, query-specific rewrites.
  */
 export function createD1Compat(databaseUrl: string) {
   if (!databaseUrl) throw new Error("DATABASE_URL is not configured.");
   const client = neon(databaseUrl);
 
   const execute = async (statement: string, values: unknown[] = []) => {
-    return client.query(postgresPlaceholders(statement), values) as Promise<Row[]>;
+    return client.query(
+      postgresPlaceholders(translateSqliteSql(statement)),
+      values,
+    ) as Promise<Row[]>;
   };
 
   const db = {
@@ -74,17 +108,11 @@ export function createD1Compat(databaseUrl: string) {
         async run() {
           const results = await execute(addReturningForChangeCount(statement), values);
           const changes = results.length;
-          return {
-            success: true as const,
-            results,
-            meta: { changes },
-            changes,
-          };
+          return { success: true as const, results, meta: { changes }, changes };
         },
       };
       return prepared;
     },
   };
-
   return db;
 }
