@@ -81,10 +81,21 @@ export function createD1Compat(databaseUrl: string) {
   const client = neon(databaseUrl);
 
   const execute = async (statement: string, values: unknown[] = []) => {
-    return client.query(
+    const rows = await client.query(
       postgresPlaceholders(translateSqliteSql(statement)),
       values,
-    ) as Promise<Row[]>;
+    ) as Row[];
+    // The legacy D1 API stores JSON in TEXT columns and calls JSON.parse().
+    // Neon decodes jsonb columns into native JS objects, so serialize those
+    // values back to JSON text at this compatibility boundary.
+    return rows.map((row) => Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [
+        key,
+        value !== null && typeof value === "object" && !(value instanceof Date)
+          ? JSON.stringify(value)
+          : value,
+      ]),
+    ));
   };
 
   const db = {
