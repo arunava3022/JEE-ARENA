@@ -61,10 +61,16 @@ function collectR2Manifest(
   // Paper question images reference the same keys through qs[].img.
   for (const row of papers) {
     const paperId = typeof row.id === "string" ? row.id : "unknown";
-    if (typeof row.data !== "string") continue;
+    if (typeof row.data !== "string") {
+      malformedPaperRows.push(paperId);
+      continue;
+    }
     try {
       const paper = JSON.parse(row.data);
-      if (!Array.isArray(paper?.qs)) continue;
+      if (!Array.isArray(paper?.qs)) {
+        malformedPaperRows.push(paperId);
+        continue;
+      }
       for (const question of paper.qs) {
         const key = typeof question?.img === "string" ? question.img : "";
         if (!key) continue;
@@ -176,6 +182,7 @@ export async function GET() {
         provider: "Cloudflare R2",
         binding: "BUCKET",
         note: "Object bytes are not included in this JSON export. Copy and verify these keys separately before migration. Keys without a paper-image settings row are unresolved references and must be checked.",
+        complete: r2Manifest.malformedPaperRows.length === 0,
         objectCount: r2Manifest.objects.length,
         objects: r2Manifest.objects,
         malformedPaperRows: r2Manifest.malformedPaperRows,
