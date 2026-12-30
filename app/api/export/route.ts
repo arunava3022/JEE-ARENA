@@ -1,12 +1,9 @@
 import { env } from "cloudflare:workers";
-import { getChatGPTUser } from "../../chatgpt-auth";
+import { getChatGPTUser, isVerifiedSiteOwner } from "../../chatgpt-auth";
 
 // This route depends on dispatch-injected identity headers. Never authorize from
 // browser-supplied mode flags, custom headers, query parameters, or request bodies.
 export const dynamic = "force-dynamic";
-
-const OWNER_EMAIL_SHA256 =
-  "a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4";
 
 const TABLES = [
   "owner",
@@ -37,22 +34,6 @@ function privateJson(body: unknown, status = 200) {
   });
 }
 
-async function isVerifiedOwner(email: string): Promise<boolean> {
-  const normalized = email.trim().toLowerCase();
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(normalized),
-  );
-  const actual = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
-  let difference = 0;
-  for (let i = 0; i < OWNER_EMAIL_SHA256.length; i += 1) {
-    difference |= actual.charCodeAt(i) ^ OWNER_EMAIL_SHA256.charCodeAt(i);
-  }
-  return difference === 0;
-}
 
 function collectR2Manifest(
   papers: Array<Record<string, unknown>>,
@@ -118,7 +99,7 @@ export async function GET() {
     // The email digest is the same server-side owner identity check used by the
     // existing API. No client-controlled owner/mode header is consulted.
     const user = await getChatGPTUser();
-    if (!user?.email || !(await isVerifiedOwner(user.email))) {
+    if (!user?.email || !(await isVerifiedSiteOwner(user.email))) {
       return privateJson({ error: "Not found." }, 404);
     }
 
