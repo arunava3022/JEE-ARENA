@@ -4,12 +4,13 @@ import bank from './bank.json'
 import {play} from './pyq.mjs'
 import {studentCanSee} from '../visibility.mjs'
 import {env} from 'cloudflare:workers'
+import {createD1Compat} from '../../db/d1-compat'
 import {getChatGPTUser} from '../chatgpt-auth'
 export async function POST(r){
  const user=await getChatGPTUser(),json=x=>Response.json(x,{headers:{"Cache-Control":"private, no-store"}}),fail=error=>json({error})
  if(!user)return Response.json({error:'Sign in to JEE Arena'},{status:401})
  if(r.headers.get('content-type')!=='application/json'||r.headers.get('sec-fetch-site')==='cross-site')return fail('Open JEE Arena in a separate tab and try again.')
- const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),sql=(s,...v)=>env.DB.prepare(s).bind(...v)
+ const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),db=createD1Compat(env.DATABASE_URL),sql=(s,...v)=>db.prepare(s).bind(...v)
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user.email.trim().toLowerCase()))
  const owner=r.headers.get("x-arena-mode")!=="student" && Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4'
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
@@ -35,7 +36,7 @@ export async function POST(r){
  const creatorRecord=()=>sql('insert into arena_settings(id,value) values(?,?)','paper-key:'+pid,JSON.stringify({uid:u}))
  if(fresh){
  const draft={id:pid,title:'Untitled test',min:180,live:false,qs:[]}
- await env.DB.batch([creatorRecord(),sql('insert into papers values(?,?,0)',pid,JSON.stringify(draft))])
+ await db.batch([creatorRecord(),sql('insert into papers values(?,?,0)',pid,JSON.stringify(draft))])
  }else{
  const creator=await read('paper-key:'+pid)
  if(creator?.uid!==u){
@@ -267,7 +268,7 @@ export async function POST(r){
  and ${guard} returning id`,u,id,id,id,id,title))
  jobs.push(guarded("update arena_settings set value=json_remove(value,'$.pid') where id like 'paper-image:%' and json_extract(value,'$.pid')=?",id))
  jobs.push(sql("delete from papers where id=? and live<0 and json_extract(data,'$.title')=?",id,title))
- const result=await env.DB.batch(jobs)
+ const result=await db.batch(jobs)
  if(!result.at(-1).meta?.changes)return fail('Paper changed. Reload Trash.')
  const keys=result.at(-3).results.map(row=>row.id.slice('paper-image:'.length))
  try{for(let i=0;i<keys.length;i+=500)await env.BUCKET.delete(keys.slice(i,i+500))}
@@ -306,7 +307,7 @@ export async function POST(r){
  return {id:r.id,score:current.qs.reduce((sum,q,i)=>sum+grade(q,answers[i]),0)}
  })
  // Publish results and close the paused paper in one transaction.
- const [closed]=await env.DB.batch([
+ const [closed]=await db.batch([
  sql('update papers set live=3 where id=? and live=2 and data=? and not exists(select 1 from attempts where pid=? and end>?)',id,paper.data,id,now),
  sql(`update attempts set score=json_extract(j.value,'$.score') from json_each(?) j
  where attempts.id=json_extract(j.value,'$.id') and attempts.pid=? and attempts.score is null
@@ -419,7 +420,7 @@ export async function GET(r){
  if(!user)return new Response('',{status:403})
  const key=new URL(r.url).searchParams.get('key')
  const token=r.headers.get('cookie')?.match(/(?:^|; *)__Host-arenaImages=([a-f0-9-]{36})(?:;|$)/)?.[1]||''
- const permitted=await env.DB.prepare(`with opened as (
+ const permitted=await createD1Compat(env.DATABASE_URL).prepare(`with opened as (
  select json_extract(value,'$.pid') pid from arena_settings where id='paper-session:'||?
  and json_extract(value,'$.uid')=? and json_extract(value,'$.until')>?)
  select 1 from opened join arena_settings s on s.id='paper-image:'||? where json_extract(s.value,'$.pid')=opened.pid
