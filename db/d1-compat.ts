@@ -1,6 +1,7 @@
 import { neon } from "@neondatabase/serverless";
 
 type Row = Record<string, unknown>;
+type QueryTag = ReturnType<typeof neon>;
 
 function postgresPlaceholders(statement: string) {
   let index = 0;
@@ -34,34 +35,57 @@ function sqliteJsonPath(path: string) {
   return "{" + parts.join(",") + "}";
 }
 
-/**
- * Translate the scalar SQLite JSON expressions used by the legacy API.
- * Table-valued json_each/json_tree need query-specific rewrites and are
- * intentionally rejected rather than silently generating incorrect SQL.
- */
+/** Translate the JSON expressions used by the legacy D1 API. */
 export function translateSqliteSql(statement: string) {
-  if (/\bjson_(each|tree)\s*\(/i.test(statement)) {
-    throw new Error("SQLite json_each/json_tree requires an explicit PostgreSQL query rewrite.");
-  }
-
   let sql = statement;
-  // SQLite JSON scalar extraction. The supported path is a literal '$.a.b'.
+  // json_each(array, '$.path') alias -> jsonb_array_elements(...) AS alias(value)
+  sql = sql.replace(
+    /json_each\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)\s+(\w+)/gi,
+    (_m, expression: string, path: string, alias: string) =>
+      "jsonb_array_elements((" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "') AS " + alias + "(value)",
+  );
+  sql = sql.replace(
+    /json_each\(\s*([^,()]+)\s*\)\s+(\w+)/gi,
+    (_m, expression: string, alias: string) =>
+      "jsonb_array_elements((" + expression.trim() + ")::jsonb) AS " + alias + "(value)",
+  );
   sql = sql.replace(
     /json_extract\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
-    (_match, expression: string, path: string) =>
+    (_m, expression: string, path: string) =>
       "(" + expression.trim() + " #>> '" + sqliteJsonPath(path) + "')",
   );
+  sql = sql.replace(
+    /json_array_length\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
+    (_m, expression: string, path: string) =>
+      "jsonb_array_length((" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "')",
+  );
   sql = sql.replace(/json_array_length\(\s*([^()]+)\s*\)/gi, "jsonb_array_length(($1)::jsonb)");
-  sql = sql.replace(/json_remove\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
-    (_match, expression: string, path: string) =>
-      "((" + expression.trim() + ")::jsonb #- '" + sqliteJsonPath(path) + "')");
+  sql = sql.replace(
+    /json_remove\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
+    (_m, expression: string, path: string) =>
+      "((" + expression.trim() + ")::jsonb #- '" + sqliteJsonPath(path) + "')",
+  );
   sql = sql.replace(/instr\(\s*([^,()]+)\s*,\s*([^()]+)\s*\)/gi, "strpos($1, $2)");
-  sql = sql.replace(/\bINSERT\s+OR\s+IGNORE\s+INTO\b/gi, "INSERT INTO");
-  sql = sql.replace(/\bINSERT\s+OR\s+REPLACE\s+INTO\b/gi, "INSERT INTO");
+  // These forms require an explicit conflict target in PostgreSQL. Convert
+  // only after table-specific targets have been added at their call sites.
+  if (/\bINSERT\s+OR\s+(IGNORE|REPLACE)\s+INTO\b/i.test(sql)) {
+    throw new Error("INSERT OR IGNORE/REPLACE needs an explicit PostgreSQL ON CONFLICT clause.");
+  }
   return sql;
 }
 
-function addReturningForChangeCount(statement: string) {
+function normalizeRows(rows: Row[]) {
+  return rows.map((row) => Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value !== null && typeof value === "object" && !(value instanceof Date)
+        ? JSON.stringify(value)
+        : value,
+    ]),
+  ));
+}
+
+function returning(statement: string) {
   const trimmed = statement.trim().replace(/;$/, "");
   if (/\bRETURNING\b/i.test(trimmed)) return trimmed;
   if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(trimmed)) {
@@ -70,12 +94,29 @@ function addReturningForChangeCount(statement: string) {
   return trimmed;
 }
 
-/**
- * Incremental D1-shaped adapter for Neon. This supports common scalar JSON
- * expressions, but is not a full SQLite-to-PostgreSQL transpiler. In
- * particular, INSERT OR IGNORE/REPLACE need conflict targets and json_each
- * plus D1 batch transactions still require explicit, query-specific rewrites.
- */
+/** Build a Neon tagged-template query from already-parameterized SQL. */
+function asNeonQuery(client: QueryTag, statement: string, values: unknown[]) {
+  const sql = postgresPlaceholders(translateSqliteSql(statement));
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  let cursor = 0;
+  const pattern = /\$(\d+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(sql))) {
+    parts.push(sql.slice(cursor, match.index));
+    const parameterIndex = Number(match[1]) - 1;
+    if (parameterIndex < 0 || parameterIndex >= values.length) {
+      throw new Error("SQL parameter $" + match[1] + " has no bound value.");
+    }
+    params.push(values[parameterIndex]);
+    cursor = match.index + match[0].length;
+  }
+  parts.push(sql.slice(cursor));
+  const strings = parts as unknown as TemplateStringsArray;
+  Object.defineProperty(strings, "raw", { value: parts.slice() });
+  return (client as unknown as (strings: TemplateStringsArray, ...values: unknown[]) => unknown)(strings, ...params);
+}
+
 export function createD1Compat(databaseUrl: string) {
   if (!databaseUrl) throw new Error("DATABASE_URL is not configured.");
   const client = neon(databaseUrl);
@@ -85,25 +126,18 @@ export function createD1Compat(databaseUrl: string) {
       postgresPlaceholders(translateSqliteSql(statement)),
       values,
     ) as Row[];
-    // The legacy D1 API stores JSON in TEXT columns and calls JSON.parse().
-    // Neon decodes jsonb columns into native JS objects, so serialize those
-    // values back to JSON text at this compatibility boundary.
-    return rows.map((row) => Object.fromEntries(
-      Object.entries(row).map(([key, value]) => [
-        key,
-        value !== null && typeof value === "object" && !(value instanceof Date)
-          ? JSON.stringify(value)
-          : value,
-      ]),
-    ));
+    return normalizeRows(rows);
   };
 
   const db = {
     prepare(statement: string) {
       let values: unknown[] = [];
       const prepared = {
+        statement,
+        values: [] as unknown[],
         bind(...args: unknown[]) {
           values = args;
+          prepared.values = args;
           return prepared;
         },
         async first<T = Row>(column?: string): Promise<T | null> {
@@ -117,12 +151,23 @@ export function createD1Compat(databaseUrl: string) {
           return { success: true as const, results: results as T[], meta: { changes: 0 } };
         },
         async run() {
-          const results = await execute(addReturningForChangeCount(statement), values);
+          const results = await execute(returning(statement), values);
           const changes = results.length;
           return { success: true as const, results, meta: { changes }, changes };
         },
       };
       return prepared;
+    },
+    async batch(jobs: ReturnType<typeof db.prepare>[]) {
+      if (!jobs.length) return [];
+      // Neon HTTP transactions are atomic: every statement commits, or none do.
+      const queries = jobs.map((job) => asNeonQuery(client, returning(job.statement), job.values));
+      const results = await client.transaction(queries as never[]) as Row[][];
+      return results.map((rows) => {
+        const normalized = normalizeRows(rows);
+        const changes = normalized.length;
+        return { success: true as const, results: normalized, meta: { changes }, changes };
+      });
     },
   };
   return db;
