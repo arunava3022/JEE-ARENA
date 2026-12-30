@@ -1,9 +1,21 @@
+import { testRequest } from "./test-auth";
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+  async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    const checked = await testRequest(request, env.ARENA_TEST_USERS);
+    if (checked instanceof Response) return checked;
+    request = checked;
+    const path = new URL(request.url).pathname;
+    if (path !== "/" && path !== "/api" && path !== "/api/") {
+      const headers = new Headers(request.headers);
+      for (const key of Array.from(headers.keys())) {
+        if (key.startsWith("oai-authenticated-") || key === "cookie") headers.delete(key);
+      }
+      return env.ASSETS.fetch(new Request(request, {headers}));
+    }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and
     // the auxiliary service binding are absent from production builds.

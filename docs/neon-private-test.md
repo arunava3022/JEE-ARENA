@@ -1,0 +1,22 @@
+# JEE Arena private Worker test
+
+This branch builds only the separate jee-arena-neon-test Worker. Do not merge its test authentication into the ChatGPT Sites deployment. The Worker rejects requests without matching credentials, strips incoming Sites identity headers and uses a separate test identity for each login. All accounts here are temporary testers. Use only synthetic data. Uploaded images live in the isolated Neon branch alongside ownership metadata.
+
+## Runtime
+
+Set DATABASE_URL to the Neon test branch URL and ARENA_TEST_USERS to a JSON object mapping lower-case usernames to independent random passwords of at least 24 characters. Set both as encrypted Worker runtime secrets. Keep them out of Git and the browser bundle. The Worker will deny access until configured.
+
+## Verification
+
+With Node 24 and the disposable test branch selected, set DATABASE_URL and set ARENA_TEST_HOST independently to its expected endpoint hostname. The integration suite creates a unique paper and room and cleans up only its own test records.
+
+```sh
+npm ci
+npm test
+node scripts/neon-route-test.mjs
+npm run build
+node scripts/worker-local-test.mjs
+npx wrangler deploy --dry-run --config dist/server/wrangler.json
+```
+
+For browser checks set BROWSER_CHECK=1 and install Python Playwright with Chromium. Optionally specify CHROMIUM_PATH. Local Worker tests use Miniflare with outbound HTTPS forwarded through Node to the Neon SQL endpoint. The route test substitutes the platform identity and environment only. Neither test targets the live app.

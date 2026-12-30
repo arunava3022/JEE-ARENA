@@ -1,6 +1,7 @@
 declare namespace Cloudflare {
   interface Env {
-    DB?: D1Database;
-    BUCKET?: R2Bucket;
+    DATABASE_URL: string;
+    ARENA_TEST_USERS?: string;
+    ASSETS: Fetcher;
   }
 }

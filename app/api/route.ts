@@ -21,7 +21,7 @@ export async function POST(r){
  if(missing.length)return Response.json({ok:false,database:'connected',missing},{status:503,headers:{'Cache-Control':'no-store'}})
  return json({ok:true,database:'connected',adapter:'postgresql',tables:required})
  }catch(error){
- return Response.json({ok:false,error:'Neon database unavailable',detail:String(error?.message||error)},{status:503,headers:{'Cache-Control':'no-store'}})
+ return Response.json({ok:false,error:'Neon database unavailable'},{status:503,headers:{'Cache-Control':'no-store'}})
  }
  }
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user.email.trim().toLowerCase()))
@@ -143,7 +143,7 @@ export async function POST(r){
  return json({tests})
  }
  if(op==='monitor'&&admin){
- const people=(await sql("select a.name,a.score,a.end,a.answers,s.value from attempts a join papers p on p.id=a.pid left join arena_settings s on s.id='session:'||a.id where a.pid=?",id).all()).results
+ const people=(await sql("select a.name,a.score,a.\"end\",a.answers,s.value from attempts a join papers p on p.id=a.pid left join arena_settings s on s.id='session:'||a.id where a.pid=?",id).all()).results
  return json({people:people.map(row=>{
  const values=Object.values(JSON.parse(row.answers)),session=JSON.parse(row.value||'{}')
  return {name:row.name,end:row.end,score:row.score,answered:values.filter(x=>x?.v).length,flags:values.filter(x=>x?.flag).length,last:session.last,events:session.events||[],index:session.index}
@@ -172,7 +172,7 @@ export async function POST(r){
  const questions=JSON.parse(room.items).map(i=>test.qs[i])
  const unpack=k=>JSON.parse(room[k]||'{"a":{},"done":false}')
  if(a&&Date.now()<room.deadline&&!unpack(side).done){
- await sql("update rooms set "+side+"=? where code=? and coalesce(json_extract("+side+",'$.done'),0)=0 and deadline>?",JSON.stringify({a,done:!!finish}),code,Date.now()).run()
+ await sql("update rooms set "+side+"=? where code=? and coalesce(("+side+"->>'done')::boolean,false)=false and deadline>?",JSON.stringify({a,done:!!finish}),code,Date.now()).run()
  room=await sql('select * from rooms where code=?',code).first()
  }
  const mine=unpack(side),them=unpack(other),over=Date.now()>=room.deadline||mine.done&&them.done
@@ -201,20 +201,24 @@ export async function POST(r){
  const {paper:initial}=(await import('./test-one.json')).default
  await sql("insert into papers (id,data,live) values (?,?,0) on conflict (id) do nothing",initial.id,JSON.stringify(initial)).run()
  }
- const list=(await sql('select id,live,(select json_extract(value,\'$.uid\') from arena_settings where id=\'paper-key:\'||papers.id) creator,json_extract(data,\'$.title\') title,json_extract(data,\'$.min\') min,json_array_length(data,\'$.qs\') n,json_extract(data,\'$.maxMarks\') maxMarks,json_extract(data,\'$.opens\') opens,json_extract(data,\'$.closes\') closes,json_extract(data,\'$.batch\') batch,json_extract(data,\'$.listed\') listed,json_extract(data,\'$.deferred\') deferred from papers where live in (1,2,3) or ?=1 order by rowid desc',+admin).all()).results
+ const list=(await sql(`select id,live,(select value->>'uid' from arena_settings where id='paper-key:'||papers.id) creator,
+ data->>'title' title,(data->>'min')::int min,jsonb_array_length(data->'qs') n,(data->>'maxMarks')::int "maxMarks",
+ (data->>'opens')::bigint opens,(data->>'closes')::bigint closes,data->>'batch' batch,
+ (data->>'listed')::boolean listed,(data->>'deferred')::boolean deferred
+ from papers where live in (1,2,3) or ?=1 order by rowid desc`,+admin).all()).results
  const rows=(await sql(`with ranked as (
- select pid,uid,name,score,end,answers,
- rank() over(partition by pid order by score desc) ranking,
+ select pid,uid,name,score,"end",answers,
+ rank() over(partition by pid order by score desc nulls last) ranking,
  count(score) over(partition by pid) total,
  round(avg(score) over(partition by pid),2) mean,
  max(score) over(partition by pid) best,
  min(score) over(partition by pid) lowest
  from attempts where pid in (select id from papers where live>0))
- select pid,name,score,end,uid=? mine,ranking,total,mean,best,lowest,
+ select pid,name,score,"end",uid=? mine,ranking,total,mean,best,lowest,
  round(100.0*(total-ranking+1)/nullif(total,0),2) percentile,
- (select count(*) from json_each(ranked.answers) where trim(json_extract(case when type='object' then value else '{}' end,'$.v'))!='') attempted
+ (select count(*) from jsonb_path_query(ranked.answers, '$.*') as entry(item) where trim(item->>'v')<>'') attempted
  from ranked where (uid=? and ?=0) or pid=?`,u,u,+admin,active).all()).results
- const history=(await sql('select id,pid,score,end from practice where uid=? and pid in (select id from papers where live=3) order by rowid desc',u).all()).results
+ const history=(await sql('select id,pid,score,"end" from practice where uid=? and pid in (select id from papers where live=3) order by rowid desc',u).all()).results
  const groups=admin?(await sql("select substr(id,7) code,json_extract(value,'$.title') title from arena_settings where id like 'batch:%' and (json_extract(value,'$.uid')=? or (json_extract(value,'$.uid') is null and ?=1))",u,+owner).all()).results:(await myGroups()).results
  const target=r.headers.get('x-student-test')
  const allowed=list.filter(t=>admin?(t.creator?t.creator===u:owner):
@@ -230,8 +234,8 @@ export async function POST(r){
  if(admin&&op==='upload'){
  if(!/^data:image\/(jpeg|png|webp);base64,/.test(image)||image.length>6000000)return fail('Choose a smaller image')
  const key=crypto.randomUUID()
- await put('paper-image:'+key,{uid:u,pid:active})
- await env.BUCKET.put(key,Uint8Array.from(atob(image.split(',')[1]),c=>c.charCodeAt(0)),{httpMetadata:{contentType:image.split(';')[0].slice(5)}})
+ // Test branch keeps the image and ownership metadata in one atomic record.
+ await put('paper-image:'+key,{uid:u,pid:active,image})
  return json({key})
  }
  function grade(q,answer){
@@ -251,12 +255,12 @@ export async function POST(r){
  return {points,kind:points===0?'wrong':q.multi?'partial':'correct'}
  }
  if(op==='saveAnswers'&&a&&practiceId){
- const result=await sql('update practice set answers=? where id=? and uid=? and pid=? and score is null and end>? and exists(select 1 from papers where id=? and live=3)',JSON.stringify(a),practiceId,u,id,Date.now(),id).run()
+ const result=await sql('update practice set answers=? where id=? and uid=? and pid=? and score is null and "end">? and exists(select 1 from papers where id=? and live=3)',JSON.stringify(a),practiceId,u,id,Date.now(),id).run()
  if(result.meta?.changes??result.changes)return json({})
  return fail('Practice session has ended')
  }
  if(op==='saveAnswers'&&a){
- const result=await sql('update attempts set answers=? where id=? and uid=? and score is null and end>? and exists(select 1 from papers where id=? and live in (1,2))',JSON.stringify(a),id+':'+u,u,Date.now(),id).run()
+ const result=await sql('update attempts set answers=? where id=? and uid=? and score is null and "end">? and exists(select 1 from papers where id=? and live in (1,2))',JSON.stringify(a),id+':'+u,u,Date.now(),id).run()
  if(result.meta?.changes??result.changes)return json({})
  return fail('Attempt closed or unavailable')
  }
@@ -283,9 +287,6 @@ export async function POST(r){
  jobs.push(sql("delete from papers where id=? and live<0 and json_extract(data,'$.title')=?",id,title))
  const result=await db.batch(jobs)
  if(!result.at(-1).meta?.changes)return fail('Paper changed. Reload Trash.')
- const keys=result.at(-3).results.map(row=>row.id.slice('paper-image:'.length))
- try{for(let i=0;i<keys.length;i+=500)await env.BUCKET.delete(keys.slice(i,i+500))}
- catch{return json({warning:'Paper deleted. Some unused uploads could not be removed from storage.'})}
  return json({})
  }
  function validKey(q,k){
@@ -313,7 +314,7 @@ export async function POST(r){
  if(current.deferred){
  if(current.qs.some(q=>!q.key||!validKey(q,q.key)))return fail('Complete and save every answer before releasing marks.')
  const now=Date.now()
- const attempts=(await sql('select id,end,answers from attempts where pid=?',id).all()).results
+ const attempts=(await sql('select id,"end",answers from attempts where pid=?',id).all()).results
  if(attempts.some(r=>r.end>now))return fail('Wait for active students to submit or their timers to end.')
  const scores=attempts.map(r=>{
  const answers=JSON.parse(r.answers)
@@ -321,15 +322,15 @@ export async function POST(r){
  })
  // Publish results and close the paused paper in one transaction.
  const [closed]=await db.batch([
- sql('update papers set live=3 where id=? and live=2 and data=? and not exists(select 1 from attempts where pid=? and end>?)',id,paper.data,id,now),
- sql(`update attempts set score=json_extract(j.value,'$.score') from json_each(?) j
+ sql('update papers set live=3 where id=? and live=2 and data=? and not exists(select 1 from attempts where pid=? and "end">?)',id,paper.data,id,now),
+ sql(`update attempts set score=(j.value->>'score')::int from jsonb_array_elements(?::jsonb) j
  where attempts.id=json_extract(j.value,'$.id') and attempts.pid=? and attempts.score is null
  and exists(select 1 from papers where id=? and live=3 and data=?)`,JSON.stringify(scores),id,id,paper.data)
  ])
  if(!closed.meta?.changes)return fail('Paper changed. Refresh before releasing.')
  return json({})
  }
- const result=await sql('update papers set live=3 where id=? and live=2 and not exists(select 1 from attempts where pid=papers.id and score is null and end>?)',id,Date.now()).run()
+ const result=await sql('update papers set live=3 where id=? and live=2 and not exists(select 1 from attempts where pid=papers.id and score is null and "end">?)',id,Date.now()).run()
  if(!(result.meta?.changes??result.changes))return fail('Wait until all active timers finish before releasing solutions.')
  return json({})
  }
@@ -339,7 +340,7 @@ export async function POST(r){
  const old=paper.live
  const next=op==='delete'&&old>=0?(old===0?-1:old===3?-3:-2):op==='restore'&&old<0?(old===-1?0:old===-3?3:2):op==='pause'&&old===1?2:op==='resume'&&old===2?1:null
  if(next===null)return fail('Test status changed. Refresh the list.')
- const check=op==='delete'?' and not exists(select 1 from attempts where pid=papers.id and score is null and end>?)':''
+ const check=op==='delete'?' and not exists(select 1 from attempts where pid=papers.id and score is null and "end">?)':''
  const result=await sql('update papers set live=? where id=? and live=?'+check,next,id,old,...(check?[Date.now()]:[])).run()
  if(!(result.meta?.changes??result.changes))return fail('Someone may still be taking this test. Pause new starts, refresh and retry after the timer ends.')
  return json({})
@@ -353,7 +354,7 @@ export async function POST(r){
  try{p.qs=preparePaper(bank,p.qs)}catch(e){return fail(e.message)}
  const images=[...new Set(p.qs.map(q=>q.img).filter(Boolean))]
  if(images.length){
- const invalid=await sql(`select 1 from json_each(?) i left join arena_settings s on s.id='paper-image:'||i.value
+ const invalid=await sql(`select 1 from jsonb_array_elements_text(?::jsonb) i left join arena_settings s on s.id='paper-image:'||i.value
  where (s.id is null and ?=0) or (s.id is not null and json_extract(s.value,'$.uid')<>?) limit 1`,JSON.stringify(images),+owner,u).first()
  if(invalid)return fail('Use images uploaded by your account.')
  }
@@ -409,7 +410,7 @@ export async function POST(r){
  if(waiting&&(op==='submit'||row.end<=Date.now())){
  if(op==='submit'&&row.end>Date.now()){
  const now=Date.now()
- await sql('update attempts set answers=?,end=0 where id=? and uid=? and score is null and end>?',JSON.stringify(a??JSON.parse(row.answers)),aid,u,now).run()
+ await sql('update attempts set answers=?,"end"=0 where id=? and uid=? and score is null and "end">?',JSON.stringify(a??JSON.parse(row.answers)),aid,u,now).run()
  }
  return json({locked:true,pending:true})
  }
@@ -435,7 +436,7 @@ export async function GET(r){
  const token=r.headers.get('cookie')?.match(/(?:^|; *)__Host-arenaImages=([a-f0-9-]{36})(?:;|$)/)?.[1]||''
  const permitted=await createD1Compat(env.DATABASE_URL).prepare(`with opened as (
  select json_extract(value,'$.pid') pid from arena_settings where id='paper-session:'||?
- and json_extract(value,'$.uid')=? and json_extract(value,'$.until')>?)
+ and json_extract(value,'$.uid')=? and (value->>'until')::bigint>?)
  select 1 from opened join arena_settings s on s.id='paper-image:'||? where json_extract(s.value,'$.pid')=opened.pid
  union all select 1 from papers p where (p.id in (select pid from opened) or
  (p.live>0 and exists(select 1 from attempts a where a.pid=p.id and a.uid=?)
@@ -447,6 +448,7 @@ export async function GET(r){
  if(Object.hasOwn(assets,key)){
  return new Response(Uint8Array.from(atob(assets[key]),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/webp','Cache-Control':'private, no-store'}})
  }
- const obj=await env.BUCKET.get(key)
- return obj?new Response(obj.body,{headers:{'Content-Type':obj.httpMetadata.contentType,'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}}):new Response('',{status:404})
+ const image=await createD1Compat(env.DATABASE_URL).prepare("select value->>'image' image from arena_settings where id=?").bind('paper-image:'+key).first('image')
+ if(!image)return new Response('',{status:404})
+ return new Response(Uint8Array.from(atob(image.split(',')[1]),c=>c.charCodeAt(0)),{headers:{'Content-Type':image.split(';')[0].slice(5),'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}})
 }
