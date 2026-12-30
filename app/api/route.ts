@@ -4,14 +4,13 @@ import bank from './bank.json'
 import {play} from './pyq.mjs'
 import {studentCanSee} from '../visibility.mjs'
 import {env} from 'cloudflare:workers'
-import {getChatGPTUser} from '../chatgpt-auth'
+import {getChatGPTUser,isVerifiedSiteOwner} from '../chatgpt-auth'
 export async function POST(r){
  const user=await getChatGPTUser(),json=x=>Response.json(x,{headers:{"Cache-Control":"private, no-store"}}),fail=error=>json({error})
  if(!user)return Response.json({error:'Sign in to JEE Arena'},{status:401})
  if(r.headers.get('content-type')!=='application/json'||r.headers.get('sec-fetch-site')==='cross-site')return fail('Open JEE Arena in a separate tab and try again.')
  const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),sql=(s,...v)=>env.DB.prepare(s).bind(...v)
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user.email.trim().toLowerCase()))
- const owner=r.headers.get("x-arena-mode")!=="student" && Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4'
+ const owner=r.headers.get("x-arena-mode")!=="student" && await isVerifiedSiteOwner(user.email)
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
  const put=(k,v)=>sql('insert or replace into arena_settings values(?,?)',k,JSON.stringify(v)).run()
  const teacherMode=r.headers.get('x-arena-mode')==='teacher'&&!r.headers.get('x-student-test')
@@ -381,7 +380,7 @@ export async function POST(r){
  aid=active.id
  }else aid=practiceId
  }else if(op==='start'&&(!data.opens||Date.now()>=data.opens)&&(!data.closes||Date.now()<data.closes))await sql('insert or ignore into attempts select ?,?,?,?,?,?,null from papers where id=? and live=1',aid,id,u,name,Math.min(data.closes||Infinity,Date.now()+data.min*60000),'{}',id).run()
- let row=await sql('select * from '+table+' where id=? and uid=? and pid=?',aid,u,id).first()
+ const row=await sql('select * from '+table+' where id=? and uid=? and pid=?',aid,u,id).first()
  if(!row&&data.opens>Date.now())return fail('This test has not opened yet.')
  if(!row&&data.closes&&data.closes<=Date.now())return fail('This test has closed.')
  if(!row)return fail(paper.live===2?'New attempts are paused.':'Start the test first')

@@ -6,6 +6,7 @@ import {shiftEdge} from './crop-edge.mjs'
 import {checkPDF} from './pdf-file.mjs'
 import PYQ,{BankQuestion} from './PYQ'
 import PaperPicker from './PaperPicker'
+import DatabaseExportButton from './DatabaseExportButton'
 import {pyqScore} from './api/paper-pyq.mjs'
 import {solveInput,forReview,reviewPrompt,parseReview} from './solve-input.mjs'
 import {normalizeKey,modelInfo,enableModel,suggest} from './assist.mjs'
@@ -732,6 +733,7 @@ function Groups({db,teacher,home}){
  return <><h1>Batches</h1><article><h3>{teacher?'Create a batch':'Join your class'}</h3><input placeholder={teacher?'Batch name':'Teacher’s batch code'} value={title} onChange={e=>T(e.target.value)}/>
  <button className="blue" disabled={!title.trim()} onClick={async()=>{if(teacher)await load({title});else await api('join',{code:title.trim().toUpperCase()});T('');home(location.search.includes('test=')?'Tests':'Batches')}}>{teacher?'Create batch':'Join batch'}</button></article>
  {(teacher?groups:db.groups).map(g=><article key={g.code}><h3>{g.title}</h3>{teacher&&<><p>Join code　<b>{g.code}</b></p><small>{g.members.length} students</small>{g.members.map(m=><header key={m.id}>{m.name}<button onClick={()=>{if(confirm('Remove this member from the batch?'))load({remove:m.id})}}>Remove</button></header>)}</>}</article>)}
+ {db.canBrand&&<article><h3>Database migration</h3><p>Download a private, read-only backup of the production D1 records before migrating to your own PostgreSQL server.</p><DatabaseExportButton/></article>}
  {db.canBrand&&<article><h3>Institute branding</h3><input maxLength={40} value={label} onChange={e=>L(e.target.value)}/><small>Logo · PNG, JPEG or WebP under 85 KB</small><input type="file" accept="image/png,image/webp,image/jpeg" onChange={e=>{const f=e.target.files[0];if(!f)return;if(f.size>85000)return alert('Choose a smaller logo.');let r=new FileReader();r.onload=()=>B(r.result);r.readAsDataURL(f)}}/>{image&&<button onClick={()=>B('')}>Remove logo</button>} <button className="blue" onClick={async()=>{await api('brand',{title:label,image});home(location.search.includes('test=')?'Tests':'Batches')}}>Save branding</button></article>}</>
 }
 function Monitor({tests}){

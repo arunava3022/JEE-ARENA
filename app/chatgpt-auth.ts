@@ -18,6 +18,27 @@ const SIGN_IN_PATH = "/signin-with-chatgpt";
 const SIGN_OUT_PATH = "/signout-with-chatgpt";
 const CALLBACK_PATH = "/callback";
 
+const OWNER_EMAIL_SHA256 =
+  "a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4";
+
+/** Verify the site owner using the trusted ChatGPT identity returned by getChatGPTUser. */
+export async function isVerifiedSiteOwner(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(normalized),
+  );
+  const actual = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+  let difference = 0;
+  for (let i = 0; i < OWNER_EMAIL_SHA256.length; i += 1) {
+    difference |= actual.charCodeAt(i) ^ OWNER_EMAIL_SHA256.charCodeAt(i);
+  }
+  return difference === 0;
+}
+
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
   const userId = requestHeaders.get(USER_ID_HEADER);
