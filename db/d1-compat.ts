@@ -1,7 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 
 type Row = Record<string, unknown>;
-type NeonClient = ReturnType<typeof neon>;
 
 function postgresPlaceholders(statement: string) {
   let index = 0;
@@ -26,22 +25,32 @@ function postgresPlaceholders(statement: string) {
   return out;
 }
 
+function addReturningForChangeCount(statement: string) {
+  const trimmed = statement.trim().replace(/;$/, "");
+  if (/\\bRETURNING\\b/i.test(trimmed)) return trimmed;
+  if (/^\\s*(INSERT|UPDATE|DELETE)\\b/i.test(trimmed)) {
+    return trimmed + " RETURNING 1 AS \"__d1_changed\"";
+  }
+  return trimmed;
+}
+
 /**
- * Small D1-shaped adapter for incremental migration.
+ * Incremental D1-shaped adapter for Neon.
  *
- * It preserves the common prepare/bind/first/all/run call pattern and the
- * result shape used by the existing API. It does NOT translate SQLite-only
- * SQL functions (json_extract/json_each/json_remove, INSERT OR REPLACE, etc.)
- * or provide D1 batch transaction semantics. Those statements must be
- * rewritten explicitly before the application can be considered migrated.
+ * Supports positional ? parameters and the prepare/bind/first/all/run
+ * interface. run() appends RETURNING so callers can inspect affected-row
+ * counts in the D1-compatible meta.changes field.
+ *
+ * This is deliberately not advertised as a complete SQLite translator:
+ * SQLite JSON table functions, INSERT OR REPLACE/IGNORE, and D1 batch
+ * transactions still require explicit PostgreSQL rewrites.
  */
 export function createD1Compat(databaseUrl: string) {
   if (!databaseUrl) throw new Error("DATABASE_URL is not configured.");
   const client = neon(databaseUrl);
 
   const execute = async (statement: string, values: unknown[] = []) => {
-    const query = postgresPlaceholders(statement);
-    return client.query(query, values) as Promise<Row[]>;
+    return client.query(postgresPlaceholders(statement), values) as Promise<Row[]>;
   };
 
   const db = {
@@ -63,11 +72,13 @@ export function createD1Compat(databaseUrl: string) {
           return { success: true as const, results: results as T[], meta: { changes: 0 } };
         },
         async run() {
-          const results = await execute(statement, values);
+          const results = await execute(addReturningForChangeCount(statement), values);
+          const changes = results.length;
           return {
             success: true as const,
             results,
-            meta: { changes: results.length },
+            meta: { changes },
+            changes,
           };
         },
       };
