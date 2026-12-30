@@ -26,7 +26,9 @@ export default function DatabaseExportButton() {
       });
 
       if (!response.ok) {
-        const payload = await response.json().catch(() => null);
+        const payload: { error?: string } | null = await response
+          .json()
+          .catch(() => null);
         throw new Error(
           payload?.error || "Export failed. Please sign in again and retry.",
         );
