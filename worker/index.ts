@@ -1,3 +1,4 @@
+import { studentRequest } from "./student";
 import { testRequest } from "./test-auth";
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
@@ -5,9 +6,17 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    let cookie: string | null = null;
+    if (env.ARENA_PORTAL === "student") {
+      const student = await studentRequest(request);
+      if (student instanceof Response) return student;
+      request = student.request;
+      cookie = student.cookie;
+    } else {
     const checked = await testRequest(request, env.ARENA_TEST_USERS);
     if (checked instanceof Response) return checked;
     request = checked;
+    }
     const path = new URL(request.url).pathname;
     if (path !== "/" && path !== "/api" && path !== "/api/") {
       const headers = new Headers(request.headers);
@@ -35,7 +44,12 @@ const worker = {
         },
       };
     }
-    return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const result = await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const response = new Response(result.body,result);
+    if (cookie) response.headers.append("Set-Cookie",cookie);
+    response.headers.set("Cache-Control","private, no-store");
+    response.headers.set("Referrer-Policy","same-origin");
+    return response;
   },
 };
 

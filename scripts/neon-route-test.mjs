@@ -46,6 +46,11 @@ try {
  await call('student','saveAnswers',{a})
  assert.equal((await call('student','submit',{a})).score,4)
  for(const who of ['student','teacher'])assert.ok((await call(who,'list')).rows.some(r=>r.pid===id&&r.score===4&&Number(r.attempted)===1))
+ await call('teacher','pause')
+ await call('teacher','release')
+ assert.equal((await call('student','study')).tests[0].id,id)
+ assert.equal((await call('student','subjectPercentiles')).breakdown.Math.percentile,100)
+ console.log('PASS: release, notebook, subject percentile')
  console.log('PASS: health, paper, join, hidden key, save, submit, student and teacher results')
  const pyq=(who,event,a,p)=>call(who,'pyq',{event,code,a,p})
  code=(await pyq('host','create',null,{mode:'group',minutes:10,count:1})).code

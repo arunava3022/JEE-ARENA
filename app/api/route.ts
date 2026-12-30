@@ -12,6 +12,7 @@ export async function POST(r){
  if(r.headers.get('content-type')!=='application/json'||r.headers.get('sec-fetch-site')==='cross-site')return fail('Open JEE Arena in a separate tab and try again.')
  const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),db=createD1Compat(env.DATABASE_URL),sql=(s,...v)=>db.prepare(s).bind(...v)
  if(op==='health'){
+ if(env.ARENA_PORTAL==='student')return fail('Teacher account required')
  try{
  const check=await sql('select 1 as ok').first()
  if(Number(check?.ok)!==1)throw new Error('Neon query failed')
@@ -29,7 +30,7 @@ export async function POST(r){
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
  const put=(k,v)=>sql('insert into arena_settings (id,value) values(?,?) on conflict (id) do update set value=excluded.value',k,JSON.stringify(v)).run()
  const teacherMode=r.headers.get('x-arena-mode')==='teacher'&&!r.headers.get('x-student-test')
- const admin=teacherMode
+ const admin=teacherMode&&env.ARENA_PORTAL!=='student'&&!u.startsWith('student-')
  if(op==='pyq'&&!admin)return json(await play(bank,sql,u,event,code,p,a))
  const bearer=r.headers.get('x-teacher-session')
  const session=admin&&bearer?.length===36?await read('paper-session:'+bearer):null
@@ -117,7 +118,7 @@ export async function POST(r){
  if(op==='study'||op==='subjectPercentiles'){
  const summaryOnly=op==='subjectPercentiles'
  if(summaryOnly&&typeof id!=='string')return fail('Choose a test')
- const rows=(await sql("select p.id,p.data,a.answers,a.score,a.rowid seq from attempts a join papers p on a.pid=p.id where a.uid=? and a.score is not null and p.live=3 and (? is null or p.id=?) order by a.rowid desc",u,summaryOnly?id:null,summaryOnly?id:null).all()).results
+ const rows=(await sql("select p.id,p.data,a.answers,a.score,a.rowid seq from attempts a join papers p on a.pid=p.id where a.uid=? and a.score is not null and p.live=3 and (?::text is null or p.id=?) order by a.rowid desc",u,summaryOnly?id:null,summaryOnly?id:null).all()).results
  const notes=summaryOnly?{}:Object.fromEntries((await sql("select id,value from arena_settings where instr(id,?)=1",'note:'+u+':').all()).results.map(x=>[x.id.slice(u.length+6),JSON.parse(x.value)]))
  const tests=[]
  for(const row of rows){
@@ -216,7 +217,7 @@ export async function POST(r){
  from attempts where pid in (select id from papers where live>0))
  select pid,name,score,"end",uid=? mine,ranking,total,mean,best,lowest,
  round(100.0*(total-ranking+1)/nullif(total,0),2) percentile,
- (select count(*) from jsonb_path_query(ranked.answers, '$.*') as entry(item) where trim(item->>'v')<>'') attempted
+ (select count(*) from jsonb_path_query(ranked.answers, 'lax $.*') as entry(item) where trim(item->>'v')<>'') attempted
  from ranked where (uid=? and ?=0) or pid=?`,u,u,+admin,active).all()).results
  const history=(await sql('select id,pid,score,"end" from practice where uid=? and pid in (select id from papers where live=3) order by rowid desc',u).all()).results
  const groups=admin?(await sql("select substr(id,7) code,json_extract(value,'$.title') title from arena_settings where id like 'batch:%' and (json_extract(value,'$.uid')=? or (json_extract(value,'$.uid') is null and ?=1))",u,+owner).all()).results:(await myGroups()).results
@@ -224,7 +225,7 @@ export async function POST(r){
  const allowed=list.filter(t=>admin?(t.creator?t.creator===u:owner):
  studentCanSee(t,target,groups,rows))
  .map(({creator,...t})=>admin?{...t,locked:t.id!==active,setup:!creator}:t)
- return json({name,admin,canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
+ return json({name,admin,publicStudent:env.ARENA_PORTAL==='student',canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
  rows:rows.filter(r=>allowed.some(t=>!t.locked&&t.id===r.pid)).map(r=>{
  const t=allowed.find(t=>t.id===r.pid)
  if(t.deferred&&t.live!==3)return {pid:r.pid,mine:r.mine,name:r.name,end:r.end,score:null,pending:r.end<=Date.now()}

@@ -20,3 +20,11 @@ npx wrangler deploy --dry-run --config dist/server/wrangler.json
 ```
 
 For browser checks set BROWSER_CHECK=1 and install Python Playwright with Chromium. Optionally specify CHROMIUM_PATH. Local Worker tests use Miniflare with outbound HTTPS forwarded through Node to the Neon SQL endpoint. The route test substitutes the platform identity and environment only. Neither test targets the live app.
+
+## Student portal
+
+Build the separate public Worker with `ARENA_PORTAL=student npm run build`. Check the generated name is jee-arena-students and ARENA_PORTAL is student. Set only the same isolated Neon DATABASE_URL runtime secret there. Never put ARENA_TEST_USERS on the public Worker. Build the teacher Worker without the environment override and keep its account-only Access policy enabled for all traffic.
+
+Student links create a random browser credential in an HTTP-only, secure, first-party cookie. Neon uses the digest as a pseudonymous ID. A shared browser profile shares progress. Clearing site data or changing browser profiles starts a new identity. This supports informal practice, not proctored exams or verified attendance. The cookie expires after 180 days. Use the public host for student test and PYQ invite links.
+
+For browser tests run the Worker check after each build. Student tests use two fresh browser contexts and reload each page. Teacher tests use ephemeral credentials. Both require the isolated test database.

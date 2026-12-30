@@ -10,10 +10,12 @@ import { connectorPreview } from "./scripts/vite/connector-preview-plugin.mjs";
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 const managedLinux = readExecutionProfile() === "managed-linux";
 
+const studentPortal = process.env.ARENA_PORTAL === "student";
 const localBindingConfig = {
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
-  name: "jee-arena-neon-test",
+  name: studentPortal ? "jee-arena-students" : "jee-arena-neon-test",
+  vars: { ARENA_PORTAL: studentPortal ? "student" : "teacher" },
   preview_urls: false,
   assets: { run_worker_first: true, binding: "ASSETS" },
 

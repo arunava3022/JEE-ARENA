@@ -75,6 +75,8 @@ export default function PYQ({api,back,previous}){
  finally{if(!silent){W(false);running.current=false}}
  }
  useEffect(()=>{api('pyq',{event:'bank'}).then(x=>B(x.bank)).catch(e=>E(e.message))
+ const invite=new URLSearchParams(location.search).get('room')?.toUpperCase()
+ if(invite&&/^[A-F0-9]{12}$/.test(invite)){H(invite);return ()=>{serial.current++}}
  const code=sessionStorage.getItem(store);if(code){H(code);send('poll',{code})}
  return ()=>{serial.current++}},[])
  useEffect(()=>{
@@ -109,7 +111,7 @@ export default function PYQ({api,back,previous}){
  const remaining=Math.max(0,Math.ceil((deadline-time)/1000)),locked=over||done||!!deadline&&!remaining
  const board=<article><header><h3>{over?'Leaderboard':'Room · '+code}</h3><b>{players.length} players</b></header>
  {[...players].sort((a,b)=>b.score-a.score).map((x,j,arr)=><div className="pyPlayer" key={x.label}><b>{over?'#'+(arr.findIndex(y=>y.score===x.score)+1)+'　':''}{x.label}{x.you?' (you)':''}</b><span>{over?x.score+' marks':x.done?'Submitted':room.started?x.attempted+' / '+room.count+' answered':'Ready'}</span></div>)}</article>
- if(!room.started)return <div className="pyq">{intro}{message}<article><h2>Invite your friends</h2><p>{room.count} random questions · {room.minutes} minutes · Everyone gets the same paper.</p><h2>{code}</h2><div className="row"><button onClick={async()=>{try{await navigator.clipboard.writeText(code);Y(true)}catch{E('Select and copy the room code above.')}}}><Copy/>{copied?'Copied':'Copy code'}</button>{room.host&&<button className="blue" disabled={busy||players.length<2} onClick={()=>send('start')}>Start for everyone</button>}</div><p>Friends can enter the code in PYQ Arena → Join a friend. {room.host?'Start once everyone has joined.':'Waiting for the host to start.'}</p></article>{board}</div>
+ if(!room.started)return <div className="pyq">{intro}{message}<article><h2>Invite your friends</h2><p>{room.count} random questions · {room.minutes} minutes · Everyone gets the same paper.</p><h2>{code}</h2><div className="row"><button onClick={async()=>{try{await navigator.clipboard.writeText(code);Y(true)}catch{E('Select and copy the room code above.')}}}><Copy/>{copied?'Copied':'Copy code'}</button><button onClick={async()=>{const link='https://jee-arena-students.arunava3022.workers.dev/?student=1&pyq=1&room='+code;try{await navigator.clipboard.writeText(link);E('Invite link copied')}catch{E(link)}}}>Copy invite link</button>{room.host&&<button className="blue" disabled={busy||players.length<2} onClick={()=>send('start')}>Start for everyone</button>}</div><p>Friends can enter the code in PYQ Arena → Join a friend. {room.host?'Start once everyone has joined.':'Waiting for the host to start.'}</p></article>{board}</div>
  if(done&&!over)return <div className="pyq">{intro}{message}<h2>Submitted</h2><p>Results appear when everyone submits or time runs out.</p>{board}</div>
  const q=questions[i],value=a[q.n]||'',checked=q.key!==undefined
  const edit=v=>{A({...a,[q.n]:v});if(!practice)send('save',{a:{[q.n]:v}},true)}
