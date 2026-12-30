@@ -47,12 +47,12 @@ export function translateSqliteSql(statement: string) {
     return "LATERAL (SELECT o.key, o.value, " + typeOf("o.value") + " AS type FROM jsonb_each(CASE WHEN jsonb_typeof(" + target + ") = 'object' THEN " + target + " ELSE '{}'::jsonb END) AS o UNION ALL SELECT (a.ordinality - 1)::text AS key, a.value, " + typeOf("a.value") + " AS type FROM jsonb_array_elements(CASE WHEN jsonb_typeof(" + target + ") = 'array' THEN " + target + " ELSE '[]'::jsonb END) WITH ORDINALITY AS a(value, ordinality)) AS " + alias;
   };
   sql = sql.replace(
-    /json_each\(\s*([^,()]+)\s*,\s*'((?:\\$)(?:\\.[A-Za-z0-9_-]+)*)'\s*\)\s+(\\w+)/gi,
+    /json_each\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)\s+(\w+)/gi,
     (_m, expression: string, path: string, alias: string) =>
       lateralEach("(" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "'", alias),
   );
   sql = sql.replace(
-    /json_each\(\s*([^,()]+)\s*\)\s+(\\w+)/gi,
+    /json_each\(\s*([^,()]+)\s*\)\s+(\w+)/gi,
     (_m, expression: string, alias: string) => lateralEach(expression, alias),
   );
   sql = sql.replace(
