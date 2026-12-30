@@ -158,7 +158,7 @@ export function createD1Compat(databaseUrl: string) {
       };
       return prepared;
     },
-    async batch(jobs: ReturnType<typeof db.prepare>[]) {
+    async batch(jobs: Array<{ statement: string; values: unknown[] }>) {
       if (!jobs.length) return [];
       // Neon HTTP transactions are atomic: every statement commits, or none do.
       const queries = jobs.map((job) => asNeonQuery(client, returning(job.statement), job.values));
