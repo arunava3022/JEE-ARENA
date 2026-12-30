@@ -57,16 +57,8 @@ export function translateSqliteSql(statement: string) {
   );
   sql = sql.replace(
     /json_extract\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
-    (_m, expression: string, path: string) => {
-      const target = "(" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "'";
-      // Match SQLite json_extract scalar behavior: strings stay text, numbers
-      // stay numeric, and booleans become 1/0 for legacy comparisons.
-      return "(CASE jsonb_typeof(" + target + ") " +
-        "WHEN 'string' THEN " + target + " #>> '{}' " +
-        "WHEN 'number' THEN (" + target + " #>> '{}')::numeric " +
-        "WHEN 'boolean' THEN CASE WHEN " + target + " = 'true'::jsonb THEN 1 ELSE 0 END " +
-        "WHEN 'null' THEN NULL ELSE " + target + "::text END)";
-    },
+    (_m, expression: string, path: string) =>
+      "(" + expression.trim() + " #>> '" + sqliteJsonPath(path) + "')",
   );
   sql = sql.replace(
     /json_array_length\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
