@@ -57,8 +57,23 @@ export function translateSqliteSql(statement: string) {
   );
   sql = sql.replace(
     /json_extract\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
-    (_m, expression: string, path: string) =>
-      "(" + expression.trim() + " #>> '" + sqliteJsonPath(path) + "')",
+    (_m, expression: string, path: string) => {
+      const target = "(" + expression.trim() + ")::jsonb #> '" + sqliteJsonPath(path) + "'";
+      // SQLite returns booleans as integer 1/0 from json_extract. Keep the
+      // adapter's scalar result textual so legacy text and numeric bindings
+      // can be compared consistently after the comparison rewrite below.
+      return "(CASE WHEN jsonb_typeof(" + target + ") = 'boolean' " +
+        "THEN CASE WHEN " + target + " = 'true'::jsonb THEN '1' ELSE '0' END " +
+        "ELSE " + target + " #>> '{}' END)";
+    },
+  );
+  // Bind comparisons involving extracted JSON scalars as text on both sides.
+  // This avoids PostgreSQL's text = integer type error for SQLite-style
+  // json_extract(...)=0/1 and for bound numeric flags.
+  sql = sql.replace(
+    /(\(CASE WHEN jsonb_typeof\([\s\S]*?END\))\s*(=|!=|<>)\s*(\?|'[^']*'|-?\d+(?:\.\d+)?)/gi,
+    (_m, lhs: string, operator: string, rhs: string) =>
+      lhs + " " + operator + " (" + rhs + ")::text",
   );
   sql = sql.replace(
     /json_array_length\(\s*([^,()]+)\s*,\s*'((?:\$)(?:\.[A-Za-z0-9_-]+)*)'\s*\)/gi,
