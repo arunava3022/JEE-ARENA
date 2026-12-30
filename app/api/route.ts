@@ -13,7 +13,7 @@ export async function POST(r){
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(user.email.trim().toLowerCase()))
  const owner=r.headers.get("x-arena-mode")!=="student" && Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='a192b8009194a4bb0aef8c3160f1a678dec56aa7bbd97ab743ab9af864da36e4'
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
- const put=(k,v)=>sql('insert or replace into arena_settings values(?,?)',k,JSON.stringify(v)).run()
+ const put=(k,v)=>sql('insert into arena_settings (id,value) values(?,?) on conflict (id) do update set value=excluded.value',k,JSON.stringify(v)).run()
  const teacherMode=r.headers.get('x-arena-mode')==='teacher'&&!r.headers.get('x-student-test')
  const admin=teacherMode
  if(op==='pyq'&&!admin)return json(await play(bank,sql,u,event,code,p,a))
@@ -185,7 +185,7 @@ export async function POST(r){
  // A stable primary key preserves edits, publication state and trash.
  if(admin&&owner&&!await read('retired-test-one')&&!await sql('select id from papers where id=?','cbdd4c1a-6d76-4db8-82b0-2caafab8b1ba').first()){
  const {paper:initial}=(await import('./test-one.json')).default
- await sql("insert or ignore into papers (id,data,live) select ?,?,0 where not exists(select 1 from arena_settings where id='retired-test-one')",initial.id,JSON.stringify(initial)).run()
+ await sql("insert into papers (id,data,live) values (?,?,0) on conflict (id) do nothing",initial.id,JSON.stringify(initial)).run()
  }
  const list=(await sql('select id,live,(select json_extract(value,\'$.uid\') from arena_settings where id=\'paper-key:\'||papers.id) creator,json_extract(data,\'$.title\') title,json_extract(data,\'$.min\') min,json_array_length(data,\'$.qs\') n,json_extract(data,\'$.maxMarks\') maxMarks,json_extract(data,\'$.opens\') opens,json_extract(data,\'$.closes\') closes,json_extract(data,\'$.batch\') batch,json_extract(data,\'$.listed\') listed,json_extract(data,\'$.deferred\') deferred from papers where live in (1,2,3) or ?=1 order by rowid desc',+admin).all()).results
  const rows=(await sql(`with ranked as (
@@ -257,7 +257,7 @@ export async function POST(r){
  id in (?,?) or instr(id,?)=1 or (id like 'note:%' and instr(id,?)>0)
  or (id like 'paper-session:%' and json_extract(value,'$.pid')=?))`,
  'paper-key:'+id,'paper-tries:'+id,'session:'+id+':',':'+id+':',id))
- if(id==='cbdd4c1a-6d76-4db8-82b0-2caafab8b1ba')jobs.push(sql(`insert or ignore into arena_settings select 'retired-test-one','true' where ${guard}`,id,title))
+ if(id==='cbdd4c1a-6d76-4db8-82b0-2caafab8b1ba')jobs.push(sql(`insert into arena_settings (id,value) values ('retired-test-one','true') on conflict (id) do nothing`,id,title))
  // Uploaded pictures may still be in a duplicate, even one in Trash.
  jobs.push(sql(`delete from arena_settings where id like 'paper-image:%'
  and json_extract(value,'$.uid')=? and (json_extract(value,'$.pid')=? or id in
