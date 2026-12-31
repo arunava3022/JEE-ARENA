@@ -33,7 +33,7 @@ For browser tests run the Worker check after each build. Student tests use two f
 
 The public Worker built with ARENA_PORTAL=student now serves both entry cards. Its root accepts a published test code. Paper links continue to use the full paper ID. The Cloudflare account-only Worker remains separate.
 
-Teachers generate a private workspace key once, save it privately and sign in with it. Only a digest of the random key is stored. A separate server-side session expires in eight hours and is revoked by signing out. The key cannot be recovered if lost. Do not give students a workspace key. Only share the student link or 12-character code shown after publication.
+Apply db/classroom.sql followed by db/teacher-accounts.sql before deploying. Teachers choose a unique case-insensitive username and private password. Passwords are stored as salted bcrypt hashes. Sessions expire after eight hours. Teachers can convert a previous workspace once using an active session or the original key. This preserves ownership and retires the key. There is no password reset flow. Students use a separate classroom password.
 
 Run COMBINED_CHECK=1 node scripts/worker-local-test.mjs with the isolated test database to exercise two teachers, a student, publication, code lookup, grading, sign-out and reopening a workspace. The test cleans up its own temporary records.
 

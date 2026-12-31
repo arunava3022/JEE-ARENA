@@ -7,7 +7,9 @@ export function classroom(sql,u) {
  const allows=async pid=>!!await sql(`select 1 from arena_settings k join teacher_classes c on c.uid=k.value->>'uid'
    join class_students g on g.teacher=c.uid where k.id='paper-key:'||? and g.student=? and ${validGrant}`,pid,u).first()
  async function change(label,password){
-   if(!valid(password))return {error:'Choose at least 8 characters, up to 64 bytes. Do not use your teacher key.'}
+   if(!valid(password))return {error:'Choose at least 8 characters, up to 64 bytes.'}
+   if(await sql('select 1 from teacher_accounts where uid=? and password_hash=crypt(?,password_hash)',u,password).first())
+     return {error:'Choose a student password different from your teacher password.'}
    const code=crypto.randomUUID().replaceAll('-','').slice(0,10).toUpperCase()
    return sql(`insert into teacher_classes(uid,code,label,password_hash) values(?,?,?,crypt(?,gen_salt('bf',10)))
      on conflict(uid) do update set password_hash=excluded.password_hash,revision=teacher_classes.revision+1

@@ -6,7 +6,7 @@ export async function combined(base){
  assert.equal(new URL(url).hostname,process.env.ARENA_TEST_HOST)
  const db=neon(url)
  const run=randomUUID()
- const keys=[],hash=x=>createHash('sha256').update(x).digest('hex')
+ const users=[],keys=[],hash=x=>createHash('sha256').update(x).digest('hex')
  let id,classCode,secondCode
  const cookies=()=>new Map()
  function person(role) {
@@ -30,17 +30,34 @@ export async function combined(base){
    const account=(op,args={})=>request('/workspace',{op,...args})
    const api=(op,args={})=>request('/api',{op,id,token:run,...args})
    async function create(label){
-     const result=await account('create',{name:label})
-     assert.ok(result.key)
-     keys.push('workspace-key:'+hash(result.key.slice(4).replaceAll('-','')))
-     assert.equal((await account('login',{key:result.key})).name,label)
-     return result.key
+     const credentials={username:'demo_'+randomUUID().replaceAll('-','').slice(0,20),password:randomUUID()}
+     users.push(credentials.username)
+     const result=await account('create',{name:label,...credentials})
+     assert.equal(result.name,label)
+     assert.equal(result.key,undefined)
+     return credentials
    }
    return {request,account,api,create}
  }
  try{
    const one=person('teacher'),two=person('teacher'),student=person('student')
-   const [key]=await Promise.all([one.create('Demo A'),two.create('Demo B')])
+   const [credentials]=await Promise.all([one.create('Demo A'),two.create('Demo B')])
+   const guest=person('teacher')
+   assert.ok((await guest.account('create',credentials)).error)
+   assert.ok((await guest.account('login',{...credentials,password:randomUUID()})).error)
+   assert.ok((await guest.api('list')).error)
+   assert.ok((await one.api('setClassPassword',{password:credentials.password})).error)
+   const legacy='teacher-'+randomUUID(),key=hash(randomUUID()).slice(0,40)
+   const legacyId='workspace-key:'+hash(key)
+   keys.push(legacyId)
+   await db`insert into arena_settings(id,value) values(${legacyId},${JSON.stringify({uid:legacy,name:'Migration'})}::jsonb)`
+   const username='old_'+key.slice(0,20)
+   users.push(username)
+   const move={key,username,password:randomUUID()}
+   assert.equal((await guest.account('transfer',move)).name,'Migration')
+   assert.equal((await db`select username from teacher_accounts where uid=${legacy}`)[0].username,username)
+   assert.ok((await guest.account('transfer',{...move,username:username+'x'})).error)
+   console.log('PASS: unique username, wrong password, separate passwords and one-time migration')
    assert.equal(await student.request('/'),200)
    id=(await one.api('newPaper')).id
    assert.ok(id)
@@ -83,13 +100,14 @@ export async function combined(base){
    await one.account('logout')
    assert.ok((await one.api('list')).error)
    const fresh=person('teacher')
-   assert.equal((await fresh.account('login',{key})).name,'Demo A')
+   assert.equal((await fresh.account('login',{...credentials,username:credentials.username.toUpperCase()})).name,'Demo A')
    assert.ok((await fresh.api('openPaper')).accessToken)
    assert.ok((await fresh.api('list')).rows.some(row=>row.pid===id&&row.score===4))
-   console.log('PASS: sign out, reopen with key, teacher results')
+   console.log('PASS: sign out, reopen with username and password, teacher results')
  }finally{
-   if(keys.length)await db.transaction([
-    db`delete from teacher_classes where code in (${classCode||''},${secondCode||''}) and uid in (select value->>'uid' from arena_settings where id=any(${keys}::text[]))`,
+   if(users.length)await db.transaction([
+    db`delete from teacher_classes where code in (${classCode||''},${secondCode||''}) and uid in (select uid from teacher_accounts where username=any(${users}::text[]))`,
+    db`delete from teacher_accounts where username=any(${users}::text[])`,
     db`delete from arena_settings where id=any(${keys}::text[]) or starts_with(id,${'session:'+(id||run)+':'})`,
     db`delete from papers where id=${id||run} and data->>'title' in ('Untitled test',${'Integration '+run})`
    ])

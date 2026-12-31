@@ -10,7 +10,7 @@ import {pyqScore} from './api/paper-pyq.mjs'
 import {solveInput,forReview,reviewPrompt,parseReview} from './solve-input.mjs'
 import {normalizeKey,modelInfo,enableModel,suggest} from './assist.mjs'
 import {useLayoutEffect,useRef,useState as state,useEffect as effect} from 'react'
-import {Search as SearchIcon,LockKeyhole,Moon,Sun,Radio,Swords,Notebook,Maximize,PanelRight,RotateCcw,ZoomIn,Type,Atom,LayoutDashboard,Files,ChartNoAxesColumn,Plus,ArrowRight,ImagePlus,Clock,Copy,Trash2,GraduationCap,BookOpen,CheckCircle2,ChevronRight,ClipboardList,Users,Target} from 'lucide-react'
+import {Search as SearchIcon,LockKeyhole,Moon,Sun,Radio,Swords,Notebook,Maximize,PanelRight,RotateCcw,ZoomIn,Type,LayoutDashboard,Files,ChartNoAxesColumn,Plus,ArrowRight,ImagePlus,Clock,Copy,Trash2,GraduationCap,BookOpen,CheckCircle2,ChevronRight,ClipboardList,Users,Target} from 'lucide-react'
 const subjects=['Physics','Chemistry','Mathematics'],opts=['A','B','C','D'],blank={mode:'photo',text:'',key:'',subject:'Physics',solution:'',num:false}
 const sample=[
 ['A body starts from rest with acceleration 3 m/s². Find the displacement in 4 seconds (m).','24','s = at²/2'],
@@ -29,7 +29,7 @@ const sample=[
 let teacherSession=""
 let queue=Promise.resolve()
 function api(op,params={}){
- const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,classCode:new URLSearchParams(location.search).get('class'),...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your private teacher key.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
+ const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,classCode:new URLSearchParams(location.search).get('class'),...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your teacher password.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
  queue=queue.then(call,call);return queue
 }
 function toggle(q,current,o){return q.multi?opts.filter(l=>l===o?!current.includes(l):current.includes(l)).join(''):o}
@@ -853,7 +853,7 @@ function ClassroomSettings({db,onSave}){
   catch(e){err(e.message)}finally{wait(false)}
  }
  return <article className="classBox"><h2><LockKeyhole size={19}/> Student access</h2>
- <p>{current?'Students can join with this classroom link or code and your student password.':'Set a student password before publishing. It protects all your tests, including direct links.'} Keep your private teacher key to yourself.</p>
+ <p>{current?'Students can join with this classroom link or code and your student password.':'Set a student password before publishing. It protects all your tests, including direct links.'} Keep your teacher password to yourself.</p>
  {current&&<><div className="classLine"><label>Classroom code <b>{current.code}</b></label><button onClick={async()=>{try{await navigator.clipboard.writeText(classroomURL(current.code));copy(true)}catch{link.current.select()}}}>{copied?'Link copied':'Copy classroom link'}</button></div>
  <input ref={link} readOnly aria-label="Classroom link" value={classroomURL(current.code)} onFocus={e=>e.target.select()}/></>}
  <form className="classLine" onSubmit={submit}>
@@ -869,7 +869,7 @@ function ClassGate({gate}){
   catch(e){err(e.message);wait(false)}
  }
  return <main className="arenaEntry"><div className="teacherGate">
- <a href="/" className="arenaWord"><i><Atom/></i>JEE Arena</a>
+ <a href="/" className="arenaWord"><img src="/favicon.svg" width="40" height="40" alt=""/>JEE Arena</a>
  <form onSubmit={submit}><span><LockKeyhole size={17}/> STUDENT ACCESS</span>
  {gate.unavailable?<><h1>Test unavailable</h1><p>Ask the teacher to check the link and set a classroom password.</p></>:<>
  <h1>{gate.label||'Join classroom'}</h1><p>Enter the student password your teacher gave you. Access lasts up to 8 hours on this browser.</p>
@@ -905,35 +905,40 @@ function JoinTest(){
  {error&&<small role="alert">{error}</small>}</form>
 }
 function TeacherEntry({enter}){
- const [mode,change]=state('check'),[name,setName]=state(''),[key,setKey]=state(''),[busy,setBusy]=state(false),[error,err]=state(''),[copied,copy]=state(false)
- const field=useRef(null)
- effect(()=>{let active=true;account('status').then(x=>{if(active){if(x.legacy||x.name)enter();else change('login')}}).catch(()=>{if(active)change('login')});return()=>{active=false}},[])
+ const [mode,change]=state('check'),[busy,setBusy]=state(false),[error,err]=state(''),[existing,setExisting]=state('')
+ effect(()=>{let active=true;account('status').then(x=>{
+  if(!active)return
+  if(x.transfer){setExisting(x.name);change('transfer')}
+  else if(x.legacy||x.name)enter()
+  else change('login')
+ }).catch(()=>{if(active)change('login')});return()=>{active=false}},[])
  async function submit(e){
   e.preventDefault();if(busy)return
+  const fields=Object.fromEntries(new FormData(e.currentTarget))
   setBusy(true);err('')
-  try{
-   if(mode==='create'){const result=await account('create',{name});setKey(result.key);change('save')}
-   else{await account('login',{key});setKey('');enter()}
-  }catch(e){err(e.message)}finally{setBusy(false)}
+  try{await account(mode,fields);enter()}catch(e){err(e.message)}finally{setBusy(false)}
  }
+ function switchTo(next){change(next);err('')}
+ const login=mode==='login'
  return <main className="arenaEntry"><div className="teacherGate">
- <a className="arenaWord" href="/"><i><Atom/></i>JEE Arena</a>
- <form onSubmit={submit}>
+ <a className="arenaWord" href="/"><img src="/favicon.svg" width="40" height="40" alt=""/>JEE Arena</a>
+ <form key={mode} onSubmit={submit}>
  <span><LockKeyhole size={16}/> PRIVATE TEACHER WORKSPACE</span>
- <h1>{mode==='check'?'Opening…':mode==='save'?'Save your private key':mode==='create'?'Create a workspace':'Open your workspace'}</h1>
- {mode==='login'&&<><p>Use your teacher key to open your papers on any device.</p>
- <label>Private teacher key<input required autoComplete="current-password" type="password" placeholder="JEE-…" value={key} onChange={e=>setKey(e.target.value)}/></label></>}
- {mode==='create'&&<><p>Choose a name for your private collection of papers and results.</p><label>Workspace name<input autoFocus required maxLength={48} placeholder="e.g. Physics · Class XII" value={name} onChange={e=>setName(e.target.value)}/></label></>}
- {mode==='save'&&<><p>Save this key in your password manager. It opens <b>{name}</b> and cannot be recovered. Only share test codes with students.</p>
- <label>Private teacher key<input ref={field} readOnly value={key} onFocus={e=>e.target.select()}/></label>
- <button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(key);copy(true)}catch{field.current.select();err('Copy the selected key manually.')}}}>{copied?'Key copied':'Copy private key'}</button>
- <label className="keyCheck"><input type="checkbox" required/> I saved my key</label></>}
+ <h1>{mode==='check'?'Opening…':login?'Teacher sign in':mode==='create'?'Create a workspace':'Choose your login'}</h1>
+ {mode!=='check'&&<>
+ {mode==='transfer'&&<><p>Keep {existing||'your existing workspace'} and all your results. Once you switch, your old key stops working.</p>
+ {!existing&&<label>Old workspace key<input required type="password" name="key" autoComplete="off"/></label>}</>}
+ {mode==='create'&&<label>Workspace name (optional)<input name="name" maxLength={48} placeholder="e.g. Physics · Class XII"/></label>}
+ <label>Username<input required name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={30} placeholder={login?'Your username':'3–30 letters, numbers or underscores'}/></label>
+ <label>Teacher password<input required name="password" type="password" autoComplete={login?'current-password':'new-password'} minLength={8} placeholder={login?'Your password':'At least 8 characters'}/></label>
+ {!login&&<p>Save your login privately. You’ll set a separate password for students inside your workspace.</p>}
  {error&&<p role="alert">{error}</p>}
- {mode!=='check'&&<button className="blue" disabled={busy}>{busy?'Please wait…':mode==='create'?'Generate private key':mode==='save'?'Enter workspace':'Open workspace'}</button>}
- {['login','create'].includes(mode)&&<button type="button" disabled={busy} onClick={()=>{change(mode==='login'?'create':'login');err('');setKey('')}}>{mode==='login'?'Create a new workspace':'I already have a teacher key'}</button>}
+ <button className="blue" disabled={busy}>{busy?'Please wait…':login?'Sign in':mode==='create'?'Create workspace':'Save login and open workspace'}</button>
+ <button type="button" disabled={busy} onClick={()=>switchTo(login?'create':'login')}>{login?'Create a new workspace':'Back to sign in'}</button>
+ {login&&<button type="button" disabled={busy} onClick={()=>switchTo('transfer')}>Switch an existing workspace to password login</button>}
+ </>}
  </form><a href="/">← Back to JEE Arena</a></div></main>
 }
-
 function ShareTest({test,close}){
  const [copied,C]=state(false),field=useRef(null)
  const code=test.id.replaceAll('-','').slice(0,12).toUpperCase()
@@ -949,7 +954,7 @@ function ShareTest({test,close}){
 function WorkspacePicker(){
  return <main className="arenaEntry">
  <div className="entryWrap">
- <div className="arenaWord"><i><Atom/></i>JEE Arena</div>
+ <div className="arenaWord"><img src="/favicon.svg" width="40" height="40" alt=""/>JEE Arena</div>
  <div className="introOrbit" aria-hidden="true"><svg viewBox="0 0 360 240" fill="none">{[0,55,110].map(x=><ellipse key={x} cx="180" cy="120" rx="147" ry="48" stroke="currentColor" transform={'rotate('+x+' 180 120)'}/>)}<circle cx="180" cy="120" r="12" fill="#c5ff8d"/><circle cx="33" cy="120" r="5" fill="#68e8e1"/><circle cx="265" cy="66" r="6" fill="#a59eff"/></svg></div>
  <h1>Choose your workspace</h1>
  <p>JEE Main &amp; Advanced practice</p>
@@ -958,7 +963,7 @@ function WorkspacePicker(){
  <a href="/?student=1"><div><i><GraduationCap/></i><span>Practice</span></div>
  <h2>Student</h2><p>Take timed tests, review your scores and practise missed questions.</p><strong>Enter student workspace <ArrowRight/></strong></a>
  <a href="/?teacher=1"><div><i><ClipboardList/></i><span><LockKeyhole/> Private papers</span></div>
- <h2>Teacher</h2><p>Import PDFs or build a test. Create a private workspace or open one with your teacher key.</p><strong>Enter teacher workspace <ArrowRight/></strong></a>
+ <h2>Teacher</h2><p>Import PDFs or build a test. Create a private workspace or sign in with your username and password.</p><strong>Enter teacher workspace <ArrowRight/></strong></a>
  </div></div></main>
 }
 export default function App(){
@@ -1132,7 +1137,7 @@ function Workspace(){
  const ans=liveAnswers.current;const a={...ans,[idx]:{...ans[idx],seen:true,...changes},...(i!==idx?{[i]:{...ans[i],seen:true}}:{})}
  liveAnswers.current=a;A(a);I(i);M('Saving…');dirty.current=false;latest.current={id,a:canonical(qs,a),token:ticket.current,practiceId:run.practiceId};persist()
  }
- if(!db)return <main style={{maxWidth:650,paddingTop:'10vh'}}><section><h2><Atom/> JEE Arena</h2><h1>{msg||'Opening JEE Arena…'}</h1>{msg&&<><p>Check your connection and allow cookies to continue.</p><button className="login" onClick={()=>location.reload()}>Try again</button><a className="chooseAgain" href="/">← Choose another workspace</a></>}</section></main>
+ if(!db)return <main style={{maxWidth:650,paddingTop:'10vh'}}><section><h2><img src="/favicon.svg" width="36" height="36" alt=""/> JEE Arena</h2><h1>{msg||'Opening JEE Arena…'}</h1>{msg&&<><p>Check your connection and allow cookies to continue.</p><button className="login" onClick={()=>location.reload()}>Try again</button><a className="chooseAgain" href="/">← Choose another workspace</a></>}</section></main>
  if(db.lockedClass)return <ClassGate gate={db.lockedClass}/>
  if(opening)return <main className="gate" role="status">Opening your paper…</main>
  const {list,rows}=db,done=rows.filter(r=>r.score!=null&&(teacher||r.mine)),mine=rows.filter(r=>r.mine),tests=list.filter(t=>teacher?t.live>=0:t.live>0),target=new URLSearchParams(location.search).get('test')
@@ -1197,7 +1202,7 @@ function Workspace(){
  {teacher&&!t.live&&resumable.has(t.id)&&<button className="pdfButton" onClick={()=>openPaper({...t,resume:true})}>Resume PDF import</button>}
  {teacher?t.locked?<button className="blue" onClick={()=>openPaper(t)}><Files/>{t.live&&t.deferred&&t.live<3?'Manage key':t.live?'Open paper':'Edit draft'}</button>:<><button className="blue" onClick={async()=>{const serial=++navigation.current,from=snapshot(),edit=await api('edit',{id:t.id});if(serial!==navigation.current)return;origin.current=from;savedDraft.current=edit;P(edit)}}>{t.live&&t.deferred&&t.live<3?'Manage key':t.live?'View paper':'Edit draft'}</button>{actions(t)}</>:<><button className="blue" disabled={!attempt&&(t.live>=2||t.opens>Date.now()||!!t.closes&&t.closes<=Date.now())} onClick={()=>{if(attempt?.pending||attempt?.score!=null){setFocus(t.id);home("Results");return}if(attempt||confirm('Start timed test? Your teacher can see progress, question time, tab changes and fullscreen exits. One ranked attempt. Check each marking scheme.'))start(t.id)}}>{attempt?attempt.pending?'Result pending':attempt.score===null?'Resume':'View results':t.live===3?'Closed':t.live===2?'Paused':t.opens>Date.now()?'Scheduled':t.closes&&t.closes<=Date.now()?'Ended':'Start test'}</button>{attempt?.score!=null&&<Retry t={t} history={db.history} start={start}/>}</>}</article>})
  return <div className="shell" onPaste={e=>{if(q&&q.mode!=='text'&&(q.mode||q.img||!q.text)&&!busy&&e.clipboardData.files.length)upload(e.clipboardData.files[0])}}>
- <aside className={menu?'navExpanded':''}><h2>{db.brand?.image?<img className="logo" src={db.brand.image} alt=""/>:<i><Atom/></i>} {db.brand?.title||"JEE Arena"}</h2><button className="navToggle" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?'Close ×':'☰ Menu'}</button><label>{teacher?'TEACHER':'STUDENT'} SPACE</label>
+ <aside className={menu?'navExpanded':''}><h2>{db.brand?.image?<img className="logo" src={db.brand.image} alt=""/>:<img src="/favicon.svg" width="40" height="40" alt=""/>} {db.brand?.title||"JEE Arena"}</h2><button className="navToggle" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?'Close ×':'☰ Menu'}</button><label>{teacher?'TEACHER':'STUDENT'} SPACE</label>
  {(target?[['Tests',Files],['Results',ChartNoAxesColumn],['Batches',Users]]:[['Overview',LayoutDashboard],['Tests',Files],['Results',ChartNoAxesColumn],['Batches',Users],...(teacher?[['Live monitor',Radio],['Trash',Trash2]]:[['PYQ Arena',BookOpen],['Notebook',Notebook],['Battle',Swords]])]).map(([v,Icon])=><button key={v} className={!p&&view===v?'chosen':''} onClick={()=>navigateTo(v)}><Icon/>{v}</button>)}
  {!teacher&&<button className="bottom" onClick={()=>location.assign('/')}><LayoutDashboard/>Switch workspace</button>}
  {teacher&&<>{list.some(t=>!t.locked)&&<button onClick={closePaper}><LockKeyhole/>Close paper</button>}<button onClick={lock}><LockKeyhole/>Exit workspace</button></>}
