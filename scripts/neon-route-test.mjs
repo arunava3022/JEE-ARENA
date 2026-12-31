@@ -35,6 +35,9 @@ async function call(who,op,data={}) {
 }
 try {
  assert.equal((await call('teacher','health')).ok,true)
+ const password=crypto.randomUUID()
+ const {code:classCode}=await call('teacher','setClassPassword',{password})
+ await call('student','unlockClass',{classCode,password})
  const draft=await call('teacher','newPaper')
  id=draft.id
  session=draft.accessToken
@@ -65,5 +68,5 @@ try {
  console.log('PASS: parallel PYQ joins and four simultaneous finishes')
 } finally {
  const keys=['paper-session:'+session,'paper-key:'+id,'session:'+id+':'+run+'-student','pyq:'+code].filter(k=>!k.includes('undefined'))
- await sql.transaction([sql`delete from arena_settings where id=any(${keys}::text[])`,sql`delete from papers where id=${id??''} and (data->>'title'=${'Integration '+run} or data->>'title'='Untitled test')`])
+ await sql.transaction([sql`delete from teacher_classes where uid=${run+"-teacher"}`,sql`delete from arena_settings where id=any(${keys}::text[])`,sql`delete from papers where id=${id??''} and (data->>'title'=${'Integration '+run} or data->>'title'='Untitled test')`])
 }

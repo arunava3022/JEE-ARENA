@@ -7,13 +7,13 @@ export async function combined(base){
  const db=neon(url)
  const run=randomUUID()
  const keys=[],hash=x=>createHash('sha256').update(x).digest('hex')
- let id
+ let id,classCode,secondCode
  const cookies=()=>new Map()
  function person(role) {
    const jar=cookies()
    let paper=''
    async function request(path,body){
-     const headers={origin:base.origin,'content-type':'application/json','x-arena-mode':role,'x-teacher-session':paper,cookie:[...jar].map(([k,v])=>k+'='+v).join('; ')}
+     const headers={origin:base.origin,'x-student-test':role==='student'&&id?id:'','content-type':'application/json','x-arena-mode':role,'x-teacher-session':paper,cookie:[...jar].map(([k,v])=>k+'='+v).join('; ')}
      if(!body)delete headers['x-arena-mode']
      const res=await fetch(new URL(path,base),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined})
      for(const cookie of res.headers.getSetCookie()){
@@ -51,12 +51,35 @@ export async function combined(base){
    assert.equal((await two.api('list')).list.some(x=>x.id===id),false)
    console.log('PASS: two private teachers, draft unavailable by code')
    const p={id,title:'Integration '+run,min:10,live:true,qs:[{mode:'text',text:'1+1?',options:['1','2','3','4'],key:'B',subject:'Math'}]}
+   const password=randomUUID()
+   assert.ok((await one.api('save',{p})).error)
+   classCode=(await one.api('setClassPassword',{password})).code
+   secondCode=(await two.api('setClassPassword',{password:randomUUID()})).code
+   assert.match(classCode,/^[0-9A-F]{10}$/)
+   assert.notEqual(classCode,secondCode)
    assert.equal((await one.api('save',{p})).error,undefined)
+   const locked=await student.api('list')
+   assert.equal(locked.lockedClass.code,classCode)
+   assert.equal(locked.list.length,0)
+   assert.ok((await student.api('start')).error)
+   assert.ok((await student.api('unlockClass',{classCode,password:randomUUID()})).error)
+   assert.ok((await student.api('unlockClass',{classCode:secondCode,password})).error)
+   assert.equal((await student.api('unlockClass',{classCode,password})).code,classCode)
+   assert.ok((await student.api('list')).list.some(t=>t.id===id))
+   console.log('PASS: locked link and code, incorrect and cross-class passwords rejected, correct password grants access')
    assert.equal((await student.api('resolveTest',{code})).id,id)
    assert.equal((await two.api('list')).list.some(x=>x.id===id),false)
    assert.equal((await student.api('start')).data.qs[0].key,undefined)
    assert.equal((await student.api('submit',{a:{0:{v:'B'}}})).score,4)
    console.log('PASS: published code, hidden key and correct student grade')
+   const next=randomUUID()
+   assert.equal((await one.api('setClassPassword',{password:next})).code,classCode)
+   assert.ok((await student.api('list')).lockedClass)
+   assert.ok((await student.api('unlockClass',{classCode,password})).error)
+   assert.equal((await student.api('unlockClass',{classCode,password:next})).code,classCode)
+   await student.api('leaveClass',{classCode})
+   assert.ok((await student.api('list')).lockedClass)
+   console.log('PASS: password rotation and leave revoke access')
    await one.account('logout')
    assert.ok((await one.api('list')).error)
    const fresh=person('teacher')
@@ -66,6 +89,7 @@ export async function combined(base){
    console.log('PASS: sign out, reopen with key, teacher results')
  }finally{
    if(keys.length)await db.transaction([
+    db`delete from teacher_classes where code in (${classCode||''},${secondCode||''}) and uid in (select value->>'uid' from arena_settings where id=any(${keys}::text[]))`,
     db`delete from arena_settings where id=any(${keys}::text[]) or starts_with(id,${'session:'+(id||run)+':'})`,
     db`delete from papers where id=${id||run} and data->>'title' in ('Untitled test',${'Integration '+run})`
    ])

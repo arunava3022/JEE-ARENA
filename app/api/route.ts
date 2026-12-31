@@ -5,12 +5,13 @@ import {play} from './pyq.mjs'
 import {studentCanSee} from '../visibility.mjs'
 import {env} from 'cloudflare:workers'
 import {createD1Compat} from '../../db/d1-compat'
+import {classroom,validGrant} from './classroom.mjs'
 import {getChatGPTUser} from '../chatgpt-auth'
 export async function POST(r){
  const user=await getChatGPTUser(),json=x=>Response.json(x,{headers:{"Cache-Control":"private, no-store"}}),fail=error=>json({error})
  if(!user)return Response.json({error:'Sign in to JEE Arena'},{status:401})
  if(r.headers.get('content-type')!=='application/json'||r.headers.get('sec-fetch-site')==='cross-site')return fail('Open JEE Arena in a separate tab and try again.')
- const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover}=await r.json(),db=createD1Compat(env.DATABASE_URL),sql=(s,...v)=>db.prepare(s).bind(...v)
+ const {userId:u,displayName:name}=user,{op,id,p,a,image,practiceId,code,title,remove,reason,fixed,join,finish,token,index,event,takeover,password,classCode}=await r.json(),db=createD1Compat(env.DATABASE_URL),sql=(s,...v)=>db.prepare(s).bind(...v)
  if(op==='health'){
  if(env.ARENA_PORTAL==='student')return fail('Teacher account required')
  try{
@@ -31,6 +32,13 @@ export async function POST(r){
  const put=(k,v)=>sql('insert into arena_settings (id,value) values(?,?) on conflict (id) do update set value=excluded.value',k,JSON.stringify(v)).run()
  const teacherMode=r.headers.get('x-arena-mode')==='teacher'&&!r.headers.get('x-student-test')
  const admin=teacherMode&&(env.ARENA_PORTAL==='student'?u.startsWith('teacher-'):!u.startsWith('student-'))
+ const school=classroom(sql,u)
+ if(op==='setClassPassword')return admin?json(await school.change(name,password)):fail('Teacher account required')
+ if(op==='unlockClass'&&!admin)return json(await school.unlock(classCode,password))
+ if(op==='leaveClass'&&!admin){
+ await sql('delete from class_students where student=? and teacher=(select uid from teacher_classes where code=?)',u,classCode).run()
+ return json({})
+ }
  if(op==='resolveTest'&&!admin){
  const short=typeof code==='string'?code.replace(/[ -]/g,'').toLowerCase():''
  if(!/^[a-f0-9]{12}$/.test(short))return fail('Enter the 12 characters on your test invitation.')
@@ -39,6 +47,7 @@ export async function POST(r){
  return json({id:matches[0].id})
  }
  if(op==='pyq'&&!admin)return json(await play(bank,sql,u,event,code,p,a))
+ if(!admin&&['start','retry','saveAnswers','submit','pulse','subjectPercentiles'].includes(op)&&!await school.allows(id))return fail('Classroom locked. Open the test link and enter the student password.')
  const bearer=r.headers.get('x-teacher-session')
  const session=admin&&bearer?.length===36?await read('paper-session:'+bearer):null
  const active=session?.uid===u&&session.until>Date.now()?session.pid:null
@@ -86,7 +95,7 @@ export async function POST(r){
  }
  const myGroups=()=>sql("select substr(id,7) code,json_extract(value,'$.title') title from arena_settings where id like 'batch:%' and exists(select 1 from arena_settings m where m.id='member:'||substr(arena_settings.id,7)||':'||?)",u).all()
  const tag=()=>crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase()
- const access=async paper=>!paper.batch||admin||!!await read('member:'+paper.batch+':'+u)
+ const access=async paper=>admin||await school.allows(paper.id)&&(!paper.batch||!!await read('member:'+paper.batch+':'+u))
  if(op==='worked'){
  if(typeof id!=='string'||id.length!==36)return fail('Invalid solution')
  if(admin){
@@ -229,10 +238,16 @@ export async function POST(r){
  const history=(await sql('select id,pid,score,"end" from practice where uid=? and pid in (select id from papers where live=3) order by rowid desc',u).all()).results
  const groups=admin?(await sql("select substr(id,7) code,json_extract(value,'$.title') title from arena_settings where id like 'batch:%' and (json_extract(value,'$.uid')=? or (json_extract(value,'$.uid') is null and ?=1))",u,+owner).all()).results:(await myGroups()).results
  const target=r.headers.get('x-student-test')
+ const ownClass=admin?await school.mine():null
+ const enrolled=admin?[]:await school.grants()
+ const selected=classCode&&enrolled.find(c=>c.code===classCode)
+ const current=!admin&&target?await school.byPaper(target):null
+ const lockedClass=!admin&&(target&&!enrolled.some(c=>c.code===current?.code)?current||{unavailable:true}:classCode&&!selected?{code:classCode}:null)
+ const visibleTeachers=new Set(enrolled.filter(c=>!classCode||c.code===classCode).map(c=>c.uid))
  const allowed=list.filter(t=>admin?(t.creator?t.creator===u:owner):
- studentCanSee(t,target,groups,rows))
+ visibleTeachers.has(t.creator)&&studentCanSee(t,target,groups,rows))
  .map(({creator,...t})=>admin?{...t,locked:t.id!==active,setup:!creator}:t)
- return json({name,admin,publicStudent:env.ARENA_PORTAL==='student'&&!admin,sharedPortal:env.ARENA_PORTAL==='student',canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
+ return json({name,admin,ownClass,lockedClass,classes:enrolled.map(({code,label})=>({code,label})),publicStudent:env.ARENA_PORTAL==='student'&&!admin,sharedPortal:env.ARENA_PORTAL==='student',canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
  rows:rows.filter(r=>allowed.some(t=>!t.locked&&t.id===r.pid)).map(r=>{
  const t=allowed.find(t=>t.id===r.pid)
  if(t.deferred&&t.live!==3)return {pid:r.pid,mine:r.mine,name:r.name,end:r.end,score:null,pending:r.end<=Date.now()}
@@ -354,7 +369,8 @@ export async function POST(r){
  return json({})
  }
  if(admin&&op==='save'){
- p.listed=owner&&!p.batch&&p.listed===true
+ if(p.live&&!await school.mine())return fail('Set a student password in Overview before publishing.')
+ p.listed=!p.batch&&p.listed===true
  if([p.opens,p.closes].some(t=>t!=null&&(!Number.isSafeInteger(t)||t<0)))return fail('Choose a valid date and time.')
  if(p.live&&p.closes&&p.closes<=Date.now())return fail('Set a future closing time.')
  if(p.opens&&p.closes&&p.opens>=p.closes)return fail('Closing time must be after opening time.')
@@ -448,9 +464,11 @@ export async function GET(r){
  select 1 from opened join arena_settings s on s.id='paper-image:'||? where json_extract(s.value,'$.pid')=opened.pid
  union all select 1 from papers p where (p.id in (select pid from opened) or
  (p.live>0 and exists(select 1 from attempts a where a.pid=p.id and a.uid=?)
+ and exists(select 1 from arena_settings k join teacher_classes c on c.uid=k.value->>'uid'
+ join class_students g on g.teacher=c.uid where k.id='paper-key:'||p.id and g.student=? and ${validGrant})
  and (coalesce(json_extract(p.data,'$.batch'),'')='' or exists(select 1 from arena_settings m where m.id='member:'||json_extract(p.data,'$.batch')||':'||?))))
  and exists(select 1 from json_each(p.data,'$.qs') q where json_extract(q.value,'$.img')=?) limit 1`)
- .bind(token,user.userId,Date.now(),key,user.userId,user.userId,key).first()
+ .bind(token,user.userId,Date.now(),key,user.userId,user.userId,user.userId,key).first()
  if(!permitted)return new Response('',{status:403})
  const {assets}=(await import('./test-one.json')).default
  if(Object.hasOwn(assets,key)){

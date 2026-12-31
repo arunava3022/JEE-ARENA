@@ -36,3 +36,11 @@ The public Worker built with ARENA_PORTAL=student now serves both entry cards. I
 Teachers generate a private workspace key once, save it privately and sign in with it. Only a digest of the random key is stored. A separate server-side session expires in eight hours and is revoked by signing out. The key cannot be recovered if lost. Do not give students a workspace key. Only share the student link or 12-character code shown after publication.
 
 Run COMBINED_CHECK=1 node scripts/worker-local-test.mjs with the isolated test database to exercise two teachers, a student, publication, code lookup, grading, sign-out and reopening a workspace. The test cleans up its own temporary records.
+
+## Password-protected classes
+
+Apply db/classroom.sql to the same Neon branch before deploying either portal. It enables pgcrypto and adds the classroom and student-access tables. Use the same build revision for both portals.
+
+Teachers choose a student password from Overview. A 10-character classroom code and link are generated on first setup. A 12-character test code and direct link still identify an individual paper. Send the password separately. It is stored as a salted bcrypt hash and cannot be viewed later. Changing the password keeps the classroom code and invalidates existing student grants immediately. Avoid changing it while a test is running. Student access expires after eight hours or on leaving the classroom.
+
+Teachers can prepare drafts without a student password. Existing papers stay locked until their teacher sets one. New papers default to classroom visibility. Link-only papers and assigned batches still require the appropriate invitation or batch membership. General PYQ practice remains independent of classrooms.

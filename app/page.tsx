@@ -29,7 +29,7 @@ const sample=[
 let teacherSession=""
 let queue=Promise.resolve()
 function api(op,params={}){
- const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your private teacher key.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
+ const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,classCode:new URLSearchParams(location.search).get('class'),...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your private teacher key.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
  queue=queue.then(call,call);return queue
 }
 function toggle(q,current,o){return q.multi?opts.filter(l=>l===o?!current.includes(l):current.includes(l)).join(''):o}
@@ -720,8 +720,8 @@ function stamp(ms){return ms?new Date(ms).toLocaleString('en-IN',{dateStyle:'med
 function localDate(ms){return ms?new Date(ms-new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,16):''}
 function Options({p,P,db}){
  return <details className="settings" open={!!p.qs.some(q=>q.source)||!!p.opens}><summary>Schedule and student access</summary><div className="fields">{['opens','closes'].map(k=><label key={k}>{k==='opens'?'Opens':'Closes'} · local time<input type="datetime-local" value={localDate(p[k])} onChange={e=>P({...p,[k]:e.target.value?+new Date(e.target.value):null})}/></label>)}
- <label>Show in<select value={p.batch||(p.listed?'listed':'')} onChange={e=>P({...p,listed:e.target.value==='listed',batch:e.target.value==='listed'?'':e.target.value})}>{db.canBrand&&<option value="listed">Tests · All students</option>}<option value="">Student link only</option>{db.groups.map(g=><option key={g.code} value={g.code}>{g.title}</option>)}</select></label></div>
- <p>{p.batch?'Batch members will see this in Tests.':p.listed?'All signed-in students will see this in Tests.':'Share the student link after publishing.'} {p.opens>Date.now()?'Questions unlock on '+stamp(p.opens)+'.':'The test opens on publication.'} Closing time ends active attempts.</p>
+ <label>Show in<select value={p.batch||(p.listed?'listed':'')} onChange={e=>P({...p,listed:e.target.value==='listed',batch:e.target.value==='listed'?'':e.target.value})}><option value="listed">My classroom</option><option value="">Student link only</option>{db.groups.map(g=><option key={g.code} value={g.code}>{g.title}</option>)}</select></label></div>
+ <p>{p.batch?'Batch members will see this in Tests.':p.listed?'Students who unlock your classroom will see this in Tests.':'Share the student link after publishing.'} {p.opens>Date.now()?'Questions unlock on '+stamp(p.opens)+'.':'The test opens on publication.'} Closing time ends active attempts.</p>
  <div className="row">{[['shuffle','Shuffle within each subject'],['mix','Shuffle independent text options']].map(([k,l])=><label key={k}><input type="checkbox" checked={!!p[k]} onChange={e=>P({...p,[k]:e.target.checked})}/> {l}</label>)}</div>
  <small>Keep shuffling off for linked passages, ordered choices and questions referring to letters.</small></details>
 }
@@ -840,11 +840,58 @@ async function account(op,params={}){
  if(!result.ok)throw Error(body.error||'Please try again.')
  return body
 }
+const classroomURL=code=>'https://jee-arena-students.arunava3022.workers.dev/?student=1&class='+encodeURIComponent(code)
+function ClassroomSettings({db,onSave}){
+ const [pass,setPass]=state(''),[error,err]=state(''),[busy,wait]=state(false),[copied,copy]=state(false)
+ const current=db.ownClass
+ const link=useRef(null)
+ async function submit(e){
+  e.preventDefault()
+  if(current&&!confirm('Changing the student password locks all current student sessions, including active tests. Continue?'))return
+  wait(true);err('')
+  try{const saved=await api('setClassPassword',{password:pass});setPass('');onSave(saved);err('Student password saved. Share it separately from the link.')}
+  catch(e){err(e.message)}finally{wait(false)}
+ }
+ return <article className="classBox"><h2><LockKeyhole size={19}/> Student access</h2>
+ <p>{current?'Students can join with this classroom link or code and your student password.':'Set a student password before publishing. It protects all your tests, including direct links.'} Keep your private teacher key to yourself.</p>
+ {current&&<><div className="classLine"><label>Classroom code <b>{current.code}</b></label><button onClick={async()=>{try{await navigator.clipboard.writeText(classroomURL(current.code));copy(true)}catch{link.current.select()}}}>{copied?'Link copied':'Copy classroom link'}</button></div>
+ <input ref={link} readOnly aria-label="Classroom link" value={classroomURL(current.code)} onFocus={e=>e.target.select()}/></>}
+ <form className="classLine" onSubmit={submit}>
+ <input aria-label="Student password" type="password" autoComplete="new-password" required minLength={8} maxLength={64} placeholder={current?'New student password':'Student password · 8+ characters'} value={pass} onChange={e=>setPass(e.target.value)}/>
+ <button disabled={busy} className="blue">{busy?'Saving…':current?'Change password':'Set student password'}</button></form>
+ {error&&<p role="status">{error}</p>}</article>
+}
+function ClassGate({gate}){
+ const [pass,setPass]=state(''),[error,err]=state(''),[busy,wait]=state(false)
+ async function submit(e){
+  e.preventDefault();wait(true);err('')
+  try{await api('unlockClass',{classCode:gate.code,password:pass});location.reload()}
+  catch(e){err(e.message);wait(false)}
+ }
+ return <main className="arenaEntry"><div className="teacherGate">
+ <a href="/" className="arenaWord"><i><Atom/></i>JEE Arena</a>
+ <form onSubmit={submit}><span><LockKeyhole size={17}/> STUDENT ACCESS</span>
+ {gate.unavailable?<><h1>Test unavailable</h1><p>Ask the teacher to check the link and set a classroom password.</p></>:<>
+ <h1>{gate.label||'Join classroom'}</h1><p>Enter the student password your teacher gave you. Access lasts up to 8 hours on this browser.</p>
+ <label>Student password<input type="password" autoComplete="off" required value={pass} onChange={e=>setPass(e.target.value)}/></label>
+ {error&&<p role="alert">{error}</p>}<button className="blue" disabled={busy}>{busy?'Checking…':'Enter classroom'}</button></>}
+ </form><a href="/">← Back to JEE Arena</a></div></main>
+}
+function JoinedClasses({db}){
+ const code=new URLSearchParams(location.search).get('class')
+ return db.classes?.filter(c=>!code||c.code===code).map(c=><article className="classBox classLine" key={c.code}>
+ <a href={classroomURL(c.code)}><strong>{c.label}</strong> · {c.code}</a>
+ <button onClick={async()=>{await api('leaveClass',{classCode:c.code});location.assign('/?student=1')}}>Leave classroom</button>
+ </article>)
+}
+
 function JoinTest(){
  const [code,setCode]=state(''),[error,setError]=state(''),[busy,setBusy]=state(false)
  async function submit(event){
   event.preventDefault();setBusy(true);setError('')
   try{
+   const short=code.replace(/[ -]/g,'').toUpperCase()
+   if(/^[A-F0-9]{10}$/.test(short)){location.assign('/?student=1&class='+short);return}
    const res=await fetch('/api',{method:'POST',headers:{'content-type':'application/json','x-arena-mode':'student'},body:JSON.stringify({op:'resolveTest',code})})
    const data=await res.json()
    if(!data.id)throw Error(data.error||'Refresh the page and try again.')
@@ -852,9 +899,9 @@ function JoinTest(){
   }catch(e){setError(e.message);setBusy(false)}
  }
  return <form className="joinPaper" onSubmit={submit}>
- <label htmlFor="join-paper">Have a test code?</label>
- <input id="join-paper" placeholder="XXXX XXXX XXXX" autoComplete="off" maxLength={16} value={code} onChange={e=>{setCode(e.target.value.toUpperCase());setError('')}}/>
- <button className="blue" disabled={busy||!code.trim()}>{busy?'Checking…':'Join test'} <ArrowRight size={17}/></button>
+ <label htmlFor="join-paper">Classroom or test code</label>
+ <input id="join-paper" placeholder="10 or 12 characters" autoComplete="off" maxLength={16} value={code} onChange={e=>{setCode(e.target.value.toUpperCase());setError('')}}/>
+ <button className="blue" disabled={busy||!code.trim()}>{busy?'Checking…':'Join'} <ArrowRight size={17}/></button>
  {error&&<small role="alert">{error}</small>}</form>
 }
 function TeacherEntry({enter}){
@@ -893,7 +940,7 @@ function ShareTest({test,close}){
  const url='https://jee-arena-students.arunava3022.workers.dev/?test='+encodeURIComponent(test.id)
  async function copy(){try{await navigator.clipboard.writeText(url);C(true)}catch{field.current.select();C(null)}}
  return <div className="veil"><article role="dialog" aria-modal="true" aria-label="Share test"><header><i><CheckCircle2/></i><button onClick={close}>Close</button></header><h2>{test.title}</h2><b>{test.opens>Date.now()?'Scheduled for '+stamp(test.opens):'Student link'}</b>
- <p>Each student uses a separate browser identity. This link opens only this paper. {test.batch?'Only members of the assigned batch can start.':test.listed?'This paper appears in Tests for all signed-in students.':'Anyone with the link can start while the test is open.'}</p>
+ <p>Share your student password separately. The link and test code do not include it. {test.batch?'Only members of the assigned batch can start.':test.listed?'This paper appears in Tests for your classroom.':'Students need this link or test code.'}</p>
  <div className="paperInvite"><label>Test code<input aria-label="Test code" readOnly value={code} onFocus={e=>e.target.select()}/></label><button onClick={async e=>{const btn=e.currentTarget;try{await navigator.clipboard.writeText(code);btn.textContent='Copied'}catch{btn.parentElement.querySelector('input').select()}}}>Copy code</button></div>
  <input ref={field} aria-label="Student test link" readOnly value={url} onFocus={e=>e.target.select()}/>
  <div className="row"><button className="blue" onClick={copy}><Copy/>{copied?'Copied':copied===null?'Select and copy manually':'Copy student link'}</button><a target="_blank" rel="noopener noreferrer" href={url}>Preview student portal</a></div>
@@ -1022,14 +1069,14 @@ function Workspace(){
  return home(prev?.view||(target?'Tests':'Overview'),prev)
  }
  effect(()=>{const reset=e=>{if(e.persisted)location.reload()};window.addEventListener('pageshow',reset);return()=>window.removeEventListener('pageshow',reset)},[])
- effect(()=>{window.onunhandledrejection=e=>{B(false);alert(e.reason.message)};home().then(()=>{let t=new URLSearchParams(location.search).get('test');if(t){S(true);V('Tests')}else if(new URLSearchParams(location.search).has('student')&&new URLSearchParams(location.search).has('pyq'))V('PYQ Arena')}).catch(e=>M(e.message))},[])
+ effect(()=>{window.onunhandledrejection=e=>{B(false);alert(e.reason.message)};home().then(()=>{let t=new URLSearchParams(location.search).get('test');if(t||new URLSearchParams(location.search).has('class')){S(true);V('Tests')}else if(new URLSearchParams(location.search).has('student')&&new URLSearchParams(location.search).has('pyq'))V('PYQ Arena')}).catch(e=>M(e.message))},[])
  effect(()=>{if(!run||run.score!==null||blocked)return;let t=setInterval(()=>{N(Date.now());if(Date.now()>=run.end){clearInterval(t);start(id,'submit')}},1000);return()=>clearInterval(t)},[run,blocked])
  function notice(s){M(s);setTimeout(()=>M(''),3000)}
  async function upload(f){if(!f)return;if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>4400000)return alert('Choose a PNG, JPG or WebP under 4.4 MB.');B(true);let {key}=await api('upload',{image:await new Promise((res,reject)=>{let reader=new FileReader();reader.onerror=reader.onabort=()=>reject(Error('Could not read this image. Select it again.'));reader.onload=()=>res(reader.result);reader.readAsDataURL(f)})});Q(old=>old?{...old,img:key}:null);B(false)}
  async function save(x){B(true);try{const result=await api('save',{id:x.id,p:x})
  const imported=new Map((result.imported||[]).map(item=>[item.pyq,item]))
  savedDraft.current={...x,qs:x.qs.map(item=>imported.get(item.pyq)||item)};P(savedDraft.current);notice('Saved')}finally{B(false)}}
- function create(demo=false,add=false,pdf=false){openPaper({fresh:true,add,pdf,listed:!!db.canBrand&&!demo,title:demo?'JEE Main • Starter test':'Untitled test',min:demo?20:180,live:false,qs:demo?sample:[]})}
+ function create(demo=false,add=false,pdf=false){openPaper({fresh:true,add,pdf,listed:!demo,title:demo?'JEE Main • Starter test':'Untitled test',min:demo?20:180,live:false,qs:demo?sample:[]})}
  async function openPaper(gate){
  if(opening)return
  origin.current=snapshot();navigation.current++;setOpening(true)
@@ -1086,6 +1133,7 @@ function Workspace(){
  liveAnswers.current=a;A(a);I(i);M('Saving…');dirty.current=false;latest.current={id,a:canonical(qs,a),token:ticket.current,practiceId:run.practiceId};persist()
  }
  if(!db)return <main style={{maxWidth:650,paddingTop:'10vh'}}><section><h2><Atom/> JEE Arena</h2><h1>{msg||'Opening JEE Arena…'}</h1>{msg&&<><p>Check your connection and allow cookies to continue.</p><button className="login" onClick={()=>location.reload()}>Try again</button><a className="chooseAgain" href="/">← Choose another workspace</a></>}</section></main>
+ if(db.lockedClass)return <ClassGate gate={db.lockedClass}/>
  if(opening)return <main className="gate" role="status">Opening your paper…</main>
  const {list,rows}=db,done=rows.filter(r=>r.score!=null&&(teacher||r.mine)),mine=rows.filter(r=>r.mine),tests=list.filter(t=>teacher?t.live>=0:t.live>0),target=new URLSearchParams(location.search).get('test')
  tests.sort((a,b)=>Number(b.id===target)-Number(a.id===target))
@@ -1159,6 +1207,8 @@ function Workspace(){
  {pending?.purge&&<PurgeConfirm paper={pending} busy={busy} cancel={()=>Pending(null)} confirm={()=>change(pending,'purge')}/>}
  {pending&&!pending.purge&&<div className="veil"><article role="alertdialog" aria-modal="true" aria-label="Delete test"><h2>Move “{pending.title}” to Trash?</h2><p>Students will lose access. Questions and results stay saved. Restored papers return paused unless solutions were already released. Drafts remain drafts.</p><div className="row"><button autoFocus disabled={busy} onClick={()=>Pending(null)}>Cancel</button><button className="danger" disabled={busy} onClick={()=>change(pending,'delete')}><Trash2/>Move to Trash</button></div></article></div>}
  {msg&&<output>{msg}</output>}
+  {teacher&&!q&&!pdfOpen&&((!p&&view==='Overview')||(p&&!p.live&&!db.ownClass))&&<ClassroomSettings db={db} onSave={ownClass=>D(old=>({...old,ownClass}))}/>}
+  {!teacher&&!target&&!p&&!run&&['Overview','Tests'].includes(view)&&<JoinedClasses db={db}/>}
   {!teacher&&!target&&!p&&!run&&['Overview','Tests'].includes(view)&&<JoinTest/>}
   {!teacher&&!db.publicStudent&&!target&&view==='Overview'&&<a className="pdfLink" href="/?teacher=1"><Files size={18}/> Import PDFs in the teacher workspace <ArrowRight size={16}/></a>}
  {teacher&&!p&&view==='Overview'&&<div className="pdfStart"><div><b>Build a test from PDFs</b><small>Question paper + optional solutions</small></div><button className="blue" onClick={()=>create(false,false,true)}><Files/> Import PDF</button></div>}
@@ -1172,7 +1222,7 @@ function Workspace(){
  {!p.live&&!pdfOpen&&<Options {...{p,P,db}}/>}
  {!p.live&&!q&&!pdfOpen&&<div className="pendingScore"><label><input type="checkbox" checked={!!p.deferResults||qs.some(x=>!x.key)} disabled={qs.some(x=>!x.key)} onChange={e=>P({...p,deferResults:e.target.checked})}/> Hide marks until I release the answer key</label>
  {qs.some(x=>!x.key)&&<p>{qs.filter(x=>!x.key).length} missing answers. You can publish now and add the key later in Tests → Manage key.</p>}</div>}
- {!p.live&&!q&&!pdfOpen&&<div className="row"><button className="blue" onClick={()=>Q(blank)}><Plus/> Add question</button><button disabled={busy} onClick={()=>pick(true)}><BookOpen/> Add from PYQs</button><button disabled={busy} onClick={()=>save(p)}>Save draft</button><button disabled={!qs.length||busy} onClick={async()=>{if(confirm('Publish and lock this paper '+(p.batch?'for the selected batch':p.listed?'for all signed-in students':'by link only')+(p.opens>Date.now()?' starting '+stamp(p.opens):' now')+'?')){await save({...p,live:true});await home('Tests');share(p)}}}>{p.opens>Date.now()?'Schedule test':qs.some(x=>!x.key)?'Publish without key':'Publish test'}</button>{list.some(t=>t.id===id)&&<button className="danger" disabled={busy} onClick={()=>Pending(p)}><Trash2/>Delete test</button>}</div>}</article>
+ {!p.live&&!q&&!pdfOpen&&<div className="row"><button className="blue" onClick={()=>Q(blank)}><Plus/> Add question</button><button disabled={busy} onClick={()=>pick(true)}><BookOpen/> Add from PYQs</button><button disabled={busy} onClick={()=>save(p)}>Save draft</button><button disabled={!qs.length||busy||!db.ownClass} onClick={async()=>{if(confirm('Publish and lock this paper '+(p.batch?'for the selected batch':p.listed?'for your classroom':'by link only')+(p.opens>Date.now()?' starting '+stamp(p.opens):' now')+'?')){await save({...p,live:true});await home('Tests');share(p)}}}>{p.opens>Date.now()?'Schedule test':qs.some(x=>!x.key)?'Publish without key':'Publish test'}</button>{list.some(t=>t.id===id)&&<button className="danger" disabled={busy} onClick={()=>Pending(p)}><Trash2/>Delete test</button>}</div>}</article>
  {picking&&!p.live&&<PaperPicker api={api} paper={p} close={()=>pick(false)} add={async ids=>{
  await save({...p,qs:[...qs,...ids.map(pyq=>({mode:'pyq',pyq}))]})
  pick(false);notice(ids.length+' PYQs added to the draft')

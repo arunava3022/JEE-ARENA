@@ -305,3 +305,12 @@ aside .navToggle{display:none}
 .teacherGate button.blue{background:#2a55c6;color:white}
 .paperInvite input{display:block;width:100%;margin-top:6px}
 @media(max-width:560px){.joinPaper label{flex-basis:100%}.joinPaper button{flex:1 1 auto}.joinPaper input{width:100%}.teacherGate{max-width:calc(100vw - 32px)}}
+.classBox{display:grid;gap:14px;margin:18px 0;min-width:0;grid-template-columns:minmax(0,1fr)}
+.classBox h2,.classBox p{margin:0}
+.classBox h2{display:flex;align-items:center;gap:8px;font-size:20px}
+.classBox input{width:100%;min-width:0;min-height:44px}
+.classLine{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.classLine input{flex:1 1 240px}
+.classLine b{font:700 18px monospace;letter-spacing:.08em;display:inline-block}
+.classLine button{min-height:42px}
+.classLine a{color:inherit;overflow-wrap:anywhere}
