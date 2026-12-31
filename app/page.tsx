@@ -29,7 +29,7 @@ const sample=[
 let teacherSession=""
 let queue=Promise.resolve()
 function api(op,params={}){
- const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,...params})});if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
+ const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your private teacher key.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
  queue=queue.then(call,call);return queue
 }
 function toggle(q,current,o){return q.multi?opts.filter(l=>l===o?!current.includes(l):current.includes(l)).join(''):o}
@@ -37,7 +37,7 @@ function scheme(q){return (q.multi?'Multiple correct · Select all that apply':q
 function maxMarks(qs){return qs.reduce((sum,q)=>sum+(q.points||4),0)}
 // Keep a small, tab-local window of decoded images. Every crop shares its source.
 const pool=new Map()
-function sourceFor(key){return '/api?key='+encodeURIComponent(key)}
+function sourceFor(key){return '/api?key='+encodeURIComponent(key)+(teacherSession?'&teacher=1':'')}
 function loadPicture(src,priority='high'){
  const current=pool.get(src)
  if(current){pool.delete(src);pool.set(src,current);if(priority==='high')current.img.fetchPriority='high';return current.promise}
@@ -140,7 +140,7 @@ function QuestionBody({q,qs,idx,val,review,update}){
  {opts.map((o,i)=><button key={o} disabled={review} className="answerTile" aria-pressed={val.includes(o)} onClick={()=>update({v:toggle(q,val,o)})}><span className={q.multi?'square':''}>{val.includes(o)?'✓ '+o:o}</span>{split?<Bitmap image={image} box={q.parts[i+1]} label={'Option '+o}/>:q.options?.[i]}</button>)}</div>}
  </>
 }
-function optionView(q,i){return q.parts?.length===5&&!q.num?<Slice src={'/api?key='+q.img} box={q.parts[i+1]}/>:q.options?.[i]}
+function optionView(q,i){return q.parts?.length===5&&!q.num?<Slice src={sourceFor(q.img)} box={q.parts[i+1]}/>:q.options?.[i]}
 function Worked({q}){
  const [pics,show]=state([]),[msg,set]=state('')
  if(!q.workedId)return null
@@ -555,7 +555,7 @@ function PDFImport({paper,save,close,updatePaper}){
  {working&&<button onClick={()=>stop.current?.abort()}>Stop and review</button>}
  {status&&<output>{status}</output>}{!page&&error&&<p role="alert">{error}</p>}</article>
 }
-function pic(q){if(q.pyq)return <BankQuestion n={q.pyq}/>;if(q.img&&q.parts?.length===5&&!q.num)return <Slice src={'/api?key='+q.img} mask={figureMask(q.parts)} box={q.parts[0]}/>;return q.img&&<a href={'/api?key='+q.img} target="_blank"><img loading="lazy" src={'/api?key='+q.img}/></a>}
+function pic(q){if(q.pyq)return <BankQuestion n={q.pyq}/>;if(q.img&&q.parts?.length===5&&!q.num)return <Slice src={sourceFor(q.img)} mask={figureMask(q.parts)} box={q.parts[0]}/>;return q.img&&<a href={sourceFor(q.img)} target="_blank"><img loading="lazy" src={sourceFor(q.img)}/></a>}
 function Editor({q,Q,busy,upload,commit}){
  const photo=(q.mode|| (q.img?'photo':'text'))==='photo',options=q.options||['','','','']
  const [preview,show]=state(false),[choice,choose]=state('')
@@ -834,12 +834,67 @@ function canonical(qs,a){
  return out
 }
 
+async function account(op,params={}){
+ const result=await fetch('/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...params})})
+ const body=await result.json()
+ if(!result.ok)throw Error(body.error||'Please try again.')
+ return body
+}
+function JoinTest(){
+ const [code,setCode]=state(''),[error,setError]=state(''),[busy,setBusy]=state(false)
+ async function submit(event){
+  event.preventDefault();setBusy(true);setError('')
+  try{
+   const res=await fetch('/api',{method:'POST',headers:{'content-type':'application/json','x-arena-mode':'student'},body:JSON.stringify({op:'resolveTest',code})})
+   const data=await res.json()
+   if(!data.id)throw Error(data.error||'Refresh the page and try again.')
+   location.assign('/?test='+encodeURIComponent(data.id))
+  }catch(e){setError(e.message);setBusy(false)}
+ }
+ return <form className="joinPaper" onSubmit={submit}>
+ <label htmlFor="join-paper">Have a test code?</label>
+ <input id="join-paper" placeholder="XXXX XXXX XXXX" autoComplete="off" maxLength={16} value={code} onChange={e=>{setCode(e.target.value.toUpperCase());setError('')}}/>
+ <button className="blue" disabled={busy||!code.trim()}>{busy?'Checking…':'Join test'} <ArrowRight size={17}/></button>
+ {error&&<small role="alert">{error}</small>}</form>
+}
+function TeacherEntry({enter}){
+ const [mode,change]=state('check'),[name,setName]=state(''),[key,setKey]=state(''),[busy,setBusy]=state(false),[error,err]=state(''),[copied,copy]=state(false)
+ const field=useRef(null)
+ effect(()=>{let active=true;account('status').then(x=>{if(active){if(x.legacy||x.name)enter();else change('login')}}).catch(()=>{if(active)change('login')});return()=>{active=false}},[])
+ async function submit(e){
+  e.preventDefault();if(busy)return
+  setBusy(true);err('')
+  try{
+   if(mode==='create'){const result=await account('create',{name});setKey(result.key);change('save')}
+   else{await account('login',{key});setKey('');enter()}
+  }catch(e){err(e.message)}finally{setBusy(false)}
+ }
+ return <main className="arenaEntry"><div className="teacherGate">
+ <a className="arenaWord" href="/"><i><Atom/></i>JEE Arena</a>
+ <form onSubmit={submit}>
+ <span><LockKeyhole size={16}/> PRIVATE TEACHER WORKSPACE</span>
+ <h1>{mode==='check'?'Opening…':mode==='save'?'Save your private key':mode==='create'?'Create a workspace':'Open your workspace'}</h1>
+ {mode==='login'&&<><p>Use your teacher key to open your papers on any device.</p>
+ <label>Private teacher key<input required autoComplete="current-password" type="password" placeholder="JEE-…" value={key} onChange={e=>setKey(e.target.value)}/></label></>}
+ {mode==='create'&&<><p>Choose a name for your private collection of papers and results.</p><label>Workspace name<input autoFocus required maxLength={48} placeholder="e.g. Physics · Class XII" value={name} onChange={e=>setName(e.target.value)}/></label></>}
+ {mode==='save'&&<><p>Save this key in your password manager. It opens <b>{name}</b> and cannot be recovered. Only share test codes with students.</p>
+ <label>Private teacher key<input ref={field} readOnly value={key} onFocus={e=>e.target.select()}/></label>
+ <button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(key);copy(true)}catch{field.current.select();err('Copy the selected key manually.')}}}>{copied?'Key copied':'Copy private key'}</button>
+ <label className="keyCheck"><input type="checkbox" required/> I saved my key</label></>}
+ {error&&<p role="alert">{error}</p>}
+ {mode!=='check'&&<button className="blue" disabled={busy}>{busy?'Please wait…':mode==='create'?'Generate private key':mode==='save'?'Enter workspace':'Open workspace'}</button>}
+ {['login','create'].includes(mode)&&<button type="button" disabled={busy} onClick={()=>{change(mode==='login'?'create':'login');err('');setKey('')}}>{mode==='login'?'Create a new workspace':'I already have a teacher key'}</button>}
+ </form><a href="/">← Back to JEE Arena</a></div></main>
+}
+
 function ShareTest({test,close}){
  const [copied,C]=state(false),field=useRef(null)
+ const code=test.id.replaceAll('-','').slice(0,12).toUpperCase()
  const url='https://jee-arena-students.arunava3022.workers.dev/?test='+encodeURIComponent(test.id)
  async function copy(){try{await navigator.clipboard.writeText(url);C(true)}catch{field.current.select();C(null)}}
  return <div className="veil"><article role="dialog" aria-modal="true" aria-label="Share test"><header><i><CheckCircle2/></i><button onClick={close}>Close</button></header><h2>{test.title}</h2><b>{test.opens>Date.now()?'Scheduled for '+stamp(test.opens):'Student link'}</b>
  <p>Each student uses a separate browser identity. This link opens only this paper. {test.batch?'Only members of the assigned batch can start.':test.listed?'This paper appears in Tests for all signed-in students.':'Anyone with the link can start while the test is open.'}</p>
+ <div className="paperInvite"><label>Test code<input aria-label="Test code" readOnly value={code} onFocus={e=>e.target.select()}/></label><button onClick={async e=>{const btn=e.currentTarget;try{await navigator.clipboard.writeText(code);btn.textContent='Copied'}catch{btn.parentElement.querySelector('input').select()}}}>Copy code</button></div>
  <input ref={field} aria-label="Student test link" readOnly value={url} onFocus={e=>e.target.select()}/>
  <div className="row"><button className="blue" onClick={copy}><Copy/>{copied?'Copied':copied===null?'Select and copy manually':'Copy student link'}</button><a target="_blank" rel="noopener noreferrer" href={url}>Preview student portal</a></div>
  <p>Answers stay locked until you release solutions.</p></article></div>
@@ -851,27 +906,32 @@ function WorkspacePicker(){
  <div className="introOrbit" aria-hidden="true"><svg viewBox="0 0 360 240" fill="none">{[0,55,110].map(x=><ellipse key={x} cx="180" cy="120" rx="147" ry="48" stroke="currentColor" transform={'rotate('+x+' 180 120)'}/>)}<circle cx="180" cy="120" r="12" fill="#c5ff8d"/><circle cx="33" cy="120" r="5" fill="#68e8e1"/><circle cx="265" cy="66" r="6" fill="#a59eff"/></svg></div>
  <h1>Choose your workspace</h1>
  <p>JEE Main &amp; Advanced practice</p>
+ <JoinTest/>
  <div className="entryCards">
  <a href="/?student=1"><div><i><GraduationCap/></i><span>Practice</span></div>
  <h2>Student</h2><p>Take timed tests, review your scores and practise missed questions.</p><strong>Enter student workspace <ArrowRight/></strong></a>
  <a href="/?teacher=1"><div><i><ClipboardList/></i><span><LockKeyhole/> Private papers</span></div>
- <h2>Teacher</h2><p>Import PDFs or build a test. Only your account can manage your papers.</p><strong>Enter teacher workspace <ArrowRight/></strong></a>
+ <h2>Teacher</h2><p>Import PDFs or build a test. Create a private workspace or open one with your teacher key.</p><strong>Enter teacher workspace <ArrowRight/></strong></a>
  </div></div></main>
 }
 export default function App(){
  const [entry,setEntry]=state(null)
  effect(()=>{
  const query=new URLSearchParams(location.search)
- setEntry(query.has('test')||query.has('student')||query.has('teacher')?'workspace':'picker')
+ setEntry(query.has('test')||query.has('student')?'workspace':query.has('teacher')?'teacher':'picker')
  },[])
  if(!entry)return <main aria-busy="true">Opening JEE Arena…</main>
+ if(entry==='teacher')return <TeacherEntry enter={()=>setEntry('workspace')}/>
  return entry==='picker'?<WorkspacePicker/>:<Workspace/>
 }
 function Workspace(){
 
  const [menu,setMenu]=state(false)
  const [sharing,share]=state(null),[opening,setOpening]=state(false)
- async function lock(){try{await api('lock')}finally{teacherSession='';location.replace('/')}}
+ async function lock(){
+ if(db?.sharedPortal){await account('logout');teacherSession='';location.replace('/');return}
+ try{await api('lock')}finally{teacherSession='';location.replace('/')}
+ }
 
  const [dark,theme]=state(false),[collapsed,collapse]=state(false),[warning,warn]=state(''),[blocked,block]=state(false)
  const ticket=useRef(''),activeIndex=useRef(0),dirty=useRef(false)
@@ -1091,14 +1151,15 @@ function Workspace(){
  return <div className="shell" onPaste={e=>{if(q&&q.mode!=='text'&&(q.mode||q.img||!q.text)&&!busy&&e.clipboardData.files.length)upload(e.clipboardData.files[0])}}>
  <aside className={menu?'navExpanded':''}><h2>{db.brand?.image?<img className="logo" src={db.brand.image} alt=""/>:<i><Atom/></i>} {db.brand?.title||"JEE Arena"}</h2><button className="navToggle" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{menu?'Close ×':'☰ Menu'}</button><label>{teacher?'TEACHER':'STUDENT'} SPACE</label>
  {(target?[['Tests',Files],['Results',ChartNoAxesColumn],['Batches',Users]]:[['Overview',LayoutDashboard],['Tests',Files],['Results',ChartNoAxesColumn],['Batches',Users],...(teacher?[['Live monitor',Radio],['Trash',Trash2]]:[['PYQ Arena',BookOpen],['Notebook',Notebook],['Battle',Swords]])]).map(([v,Icon])=><button key={v} className={!p&&view===v?'chosen':''} onClick={()=>navigateTo(v)}><Icon/>{v}</button>)}
- {!teacher&&!target&&!db.publicStudent&&<button className="bottom" onClick={()=>location.assign('/')}><LayoutDashboard/>Switch workspace</button>}
+ {!teacher&&<button className="bottom" onClick={()=>location.assign('/')}><LayoutDashboard/>Switch workspace</button>}
  {teacher&&<>{list.some(t=>!t.locked)&&<button onClick={closePaper}><LockKeyhole/>Close paper</button>}<button onClick={lock}><LockKeyhole/>Exit workspace</button></>}
  {db.admin&&!target&&<button className="bottom" onClick={()=>{window.open('https://jee-arena-students.arunava3022.workers.dev/?student=1','_blank','noopener,noreferrer')}}><GraduationCap/>{'Student preview'}</button>}</aside>
- <main>{!pdfOpen&&view!=='PYQ Arena'&&(p||trail.current.length||view!==(target?'Tests':'Overview'))?<button disabled={busy} onClick={back}>← Back to {picking||q?'editor':(p?origin.current?.view:trail.current.at(-1)?.view)||(target?'Tests':'Overview')}</button>:null}<header><strong>{teacher?'Teacher':'Student'} workspace　/　{p?'Test editor':view}</strong><div className="row">{themeButton}<span className="avatar">{db.name[0]}</span>{db.publicStudent?<small title="Use this browser to keep your progress">{db.name}</small>:<a target="_top" href="/cdn-cgi/access/logout">Sign out</a>}</div></header>
+ <main>{!pdfOpen&&view!=='PYQ Arena'&&(p||trail.current.length||view!==(target?'Tests':'Overview'))?<button disabled={busy} onClick={back}>← Back to {picking||q?'editor':(p?origin.current?.view:trail.current.at(-1)?.view)||(target?'Tests':'Overview')}</button>:null}<header><strong>{teacher?'Teacher':'Student'} workspace　/　{p?'Test editor':view}</strong><div className="row">{themeButton}<span className="avatar">{db.name[0]}</span>{db.publicStudent?<small title="Use this browser to keep your progress">{db.name}</small>:db.sharedPortal?<button onClick={lock}>Sign out</button>:<a target="_top" href="/cdn-cgi/access/logout">Sign out</a>}</div></header>
  {sharing&&teacher&&<ShareTest test={sharing} close={()=>share(null)}/>}
  {pending?.purge&&<PurgeConfirm paper={pending} busy={busy} cancel={()=>Pending(null)} confirm={()=>change(pending,'purge')}/>}
  {pending&&!pending.purge&&<div className="veil"><article role="alertdialog" aria-modal="true" aria-label="Delete test"><h2>Move “{pending.title}” to Trash?</h2><p>Students will lose access. Questions and results stay saved. Restored papers return paused unless solutions were already released. Drafts remain drafts.</p><div className="row"><button autoFocus disabled={busy} onClick={()=>Pending(null)}>Cancel</button><button className="danger" disabled={busy} onClick={()=>change(pending,'delete')}><Trash2/>Move to Trash</button></div></article></div>}
  {msg&&<output>{msg}</output>}
+  {!teacher&&!target&&!p&&!run&&['Overview','Tests'].includes(view)&&<JoinTest/>}
   {!teacher&&!db.publicStudent&&!target&&view==='Overview'&&<a className="pdfLink" href="/?teacher=1"><Files size={18}/> Import PDFs in the teacher workspace <ArrowRight size={16}/></a>}
  {teacher&&!p&&view==='Overview'&&<div className="pdfStart"><div><b>Build a test from PDFs</b><small>Question paper + optional solutions</small></div><button className="blue" onClick={()=>create(false,false,true)}><Files/> Import PDF</button></div>}
  {teacher&&!p&&<p className="locked">{list.find(t=>!t.locked)?<>Open · <b>{list.find(t=>!t.locked).title}</b> · Sign out when using a shared device.</>:'Only your papers appear here. Open one to manage it and see its results.'}</p>}

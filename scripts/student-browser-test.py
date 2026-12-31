@@ -9,7 +9,7 @@ with sync_playwright() as pw:
         for step in range(2):
             with page.expect_response(lambda r:r.url.endswith('/api'),timeout=60000) as result:
                 if step==0:
-                    page.goto('http://127.0.0.1:8796/')
+                    page.goto('http://127.0.0.1:8796/?student=1')
                 else:
                     page.reload()
             assert result.value.status==200,result.value.status

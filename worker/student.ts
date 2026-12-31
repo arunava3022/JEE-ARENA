@@ -5,13 +5,9 @@ const deny = (status:number) => new Response("Student session unavailable", {sta
 export async function studentRequest(request:Request) {
   const url = new URL(request.url)
   const api = ["/api","/api/"].includes(url.pathname)
-  if (url.searchParams.has("teacher") || request.headers.get("x-arena-mode")==="teacher") return deny(403)
+  if (api && (url.searchParams.has("teacher") || request.headers.get("x-arena-mode")==="teacher")) return deny(403)
   if (request.method==="POST" && (!api || request.headers.get("origin")!==url.origin)) return deny(403)
   if (!["GET","HEAD","POST"].includes(request.method)) return deny(405)
-  if (url.pathname==="/" && !url.searchParams.has("test") && !url.searchParams.has("student")) {
-    url.searchParams.set("student","1")
-    return Response.redirect(url.href,302)
-  }
   const old = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-arena-student=([a-f0-9]{64})(?:;|$)/)?.[1]
   if (!old && api) return deny(401)
   const token = old || hex(crypto.getRandomValues(new Uint8Array(32)))

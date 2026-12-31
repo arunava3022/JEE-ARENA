@@ -1,3 +1,4 @@
+import { workspace } from "./workspace";
 import { studentRequest } from "./student";
 import { testRequest } from "./test-auth";
 import handler from "vinext/server/fetch-handler";
@@ -8,14 +9,23 @@ const worker = {
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     let cookie: string | null = null;
     if (env.ARENA_PORTAL === "student") {
+      const route = new URL(request.url);
+      if (route.pathname==="/workspace" || (["/api","/api/"].includes(route.pathname) &&
+          (request.headers.get("x-arena-mode")==="teacher" || (request.method==="GET" && route.searchParams.has("teacher"))))) {
+        const result = await workspace(request,env);
+        if (result instanceof Response) return result;
+        request = result;
+      } else {
       const student = await studentRequest(request);
       if (student instanceof Response) return student;
       request = student.request;
       cookie = student.cookie;
+      }
     } else {
     const checked = await testRequest(request, env.ARENA_TEST_USERS);
     if (checked instanceof Response) return checked;
     request = checked;
+    if (new URL(request.url).pathname==="/workspace") return Response.json({legacy:true});
     }
     const path = new URL(request.url).pathname;
     if (path !== "/" && path !== "/api" && path !== "/api/") {

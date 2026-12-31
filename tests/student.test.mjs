@@ -18,7 +18,7 @@ test('independent students retain an opaque identity across requests',async()=>{
  assert.equal(next.request.headers.has('cookie'),false)
 })
 test('student host rejects cross-site posts, missing credentials and teacher mode',async()=>{
- assert.equal((await visit('/?teacher=1')).status,403)
+ assert.match((await visit('/?teacher=1')).request.headers.get('oai-authenticated-user-id'),/^student-/)
  assert.equal((await visit('/api',{origin,'x-arena-mode':'teacher'},'POST')).status,403)
  assert.equal((await visit('/api',{origin},'POST')).status,401)
  assert.equal((await visit('/api',{origin:'https://other.example'},'POST')).status,403)

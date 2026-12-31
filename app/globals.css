@@ -280,3 +280,28 @@ aside .navToggle{display:none}
 .pendingScore{margin:16px 0;padding:16px;border:1px solid #6e8bea66;border-radius:14px;background:#6e8bea12}
 .pendingScore p{margin:6px 0}
 .pendingScore input[type=checkbox]{display:inline-block;width:18px;height:18px;margin:0 6px 0 0;vertical-align:middle}
+
+/* Shared entry and test invitations */
+.joinPaper,.paperInvite{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 22px;padding:16px;border:1px solid #c8d5ef;border-radius:16px}
+.arenaEntry .joinPaper{background:#ffffff0e;border-color:#ffffff40}
+.joinPaper label,.paperInvite label{font-size:15px;font-weight:700}
+.joinPaper input,.paperInvite input,.teacherGate input:not([type=checkbox]){min-width:0;background:#fff;color:#172849;border:1px solid #c6d1e6;border-radius:10px;font-size:16px;padding:12px;line-height:1.35}
+.joinPaper input,.paperInvite label{flex:1 1 170px}
+.joinPaper input,.paperInvite input{letter-spacing:.11em;font-family:monospace}
+.joinPaper button,.teacherGate button,.paperInvite button{min-height:44px;justify-content:center;display:flex;align-items:center;gap:8px;border-radius:10px;padding:10px 18px;font-weight:650}
+.joinPaper small{flex-basis:100%;color:inherit}
+.arenaEntry .joinPaper button.blue{background:#c5ff8d;color:#102344}
+.joinPaper button:disabled{opacity:.68}
+.teacherGate{width:min(100%,480px);min-width:0}
+.teacherGate a{color:white;text-decoration:none}
+.teacherGate form{padding:clamp(20px,5vw,36px);background:white;border-radius:22px;margin:16px 0 24px;display:grid;gap:17px;color:#132349;grid-template-columns:minmax(0,1fr)}
+.teacherGate form span{display:flex;align-items:center;gap:7px;color:#6333b2;letter-spacing:.08em;font-size:11px;font-weight:750}
+.teacherGate form h1{font-size:31px;color:#15274b;margin:0}
+.teacherGate form p{color:#526284;margin:0;line-height:1.55}
+.teacherGate form [role=alert]{color:#a23329}
+.teacherGate label{font-weight:650;display:grid;gap:8px;font-size:14px}
+.teacherGate label.keyCheck{display:flex;align-items:center}
+.teacherGate button{background:#eef1ff;color:#354687}
+.teacherGate button.blue{background:#2a55c6;color:white}
+.paperInvite input{display:block;width:100%;margin-top:6px}
+@media(max-width:560px){.joinPaper label{flex-basis:100%}.joinPaper button{flex:1 1 auto}.joinPaper input{width:100%}.teacherGate{max-width:calc(100vw - 32px)}}

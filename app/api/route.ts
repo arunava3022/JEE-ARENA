@@ -30,7 +30,14 @@ export async function POST(r){
  const read=async(k,f=null)=>JSON.parse((await sql('select value from arena_settings where id=?',k).first())?.value??'null')??f
  const put=(k,v)=>sql('insert into arena_settings (id,value) values(?,?) on conflict (id) do update set value=excluded.value',k,JSON.stringify(v)).run()
  const teacherMode=r.headers.get('x-arena-mode')==='teacher'&&!r.headers.get('x-student-test')
- const admin=teacherMode&&env.ARENA_PORTAL!=='student'&&!u.startsWith('student-')
+ const admin=teacherMode&&(env.ARENA_PORTAL==='student'?u.startsWith('teacher-'):!u.startsWith('student-'))
+ if(op==='resolveTest'&&!admin){
+ const short=typeof code==='string'?code.replace(/[ -]/g,'').toLowerCase():''
+ if(!/^[a-f0-9]{12}$/.test(short))return fail('Enter the 12 characters on your test invitation.')
+ const matches=(await sql("select id from papers where live=1 and left(replace(id,'-',''),12)=? limit 2",short).all()).results
+ if(matches.length!==1)return fail('Check the code or ask your teacher for an active test link.')
+ return json({id:matches[0].id})
+ }
  if(op==='pyq'&&!admin)return json(await play(bank,sql,u,event,code,p,a))
  const bearer=r.headers.get('x-teacher-session')
  const session=admin&&bearer?.length===36?await read('paper-session:'+bearer):null
@@ -225,7 +232,7 @@ export async function POST(r){
  const allowed=list.filter(t=>admin?(t.creator?t.creator===u:owner):
  studentCanSee(t,target,groups,rows))
  .map(({creator,...t})=>admin?{...t,locked:t.id!==active,setup:!creator}:t)
- return json({name,admin,publicStudent:env.ARENA_PORTAL==='student',canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
+ return json({name,admin,publicStudent:env.ARENA_PORTAL==='student'&&!admin,sharedPortal:env.ARENA_PORTAL==='student',canBrand:admin&&owner,groups,brand:await read('branding'),list:allowed,
  rows:rows.filter(r=>allowed.some(t=>!t.locked&&t.id===r.pid)).map(r=>{
  const t=allowed.find(t=>t.id===r.pid)
  if(t.deferred&&t.live!==3)return {pid:r.pid,mine:r.mine,name:r.name,end:r.end,score:null,pending:r.end<=Date.now()}

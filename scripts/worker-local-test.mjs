@@ -30,6 +30,7 @@ try{
    const forbidden=await fetch(api,{...post,headers})
    assert.equal(forbidden.status,403)
    console.log('PASS: public Worker blocks teacher requests')
+   if(process.env.COMBINED_CHECK)await (await import('./combined-test.mjs')).combined(base)
  }else{
  const denied=await fetch(api,{...post,headers:{'oai-authenticated-user-id':'fake','oai-authenticated-user-email':'fake@example.invalid'}})
  assert.equal(denied.status,401)
