@@ -9,7 +9,7 @@ import {scanMetadata,recognizedWords} from './metadata.mjs?v=31'
 import {options,numericChoices} from './markers.mjs?v=38'
 import {questionTop,plainNumbers} from './boundaries.mjs'
 export {options}
-import {keyStart,inlineKey,matchKeys,attachSolutions as matchSolutions} from './keys.mjs?v=21'
+import {keyStart,inlineKey,matchKeys,attachSolutions as matchSolutions,attachPublishedSolutions as matchPublishedSolutions} from './keys.mjs?v=21'
 import {hasNumberedText,reconcileSequence} from './sequence.mjs?v=21'
 function attachSolutions(pages,extra,subject,auto){
  const report=auto?reconcileSequence(pages,extra):null
@@ -400,4 +400,4 @@ export async function crop(page,box){
  c.drawImage(im,-x,-y)
  try{return out.toDataURL('image/jpeg',.93)}finally{out.width=1;im.removeAttribute('src')}
 }
-window.arenaPDF={validParts,scanMetadata,read,crop,options,attachSolutions}
+window.arenaPDF={validParts,scanMetadata,read,crop,options,attachSolutions,attachPublishedSolutions:matchPublishedSolutions}
