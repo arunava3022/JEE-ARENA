@@ -81,6 +81,12 @@ export function matchKeys(pages,defaultSubject='Auto'){
  return pages
 }
 
+export function attachPublishedSolutions(questions,extra){
+ const copies=questions.map((q,i)=>({...q,n:Number(q.source?.number??q.number??i+1),key:'',solution:'',check:false,keyIssue:''}))
+ attachSolutions([{cuts:copies}],extra,'Auto',true)
+ return copies.map(q=>({key:q.key||'',solution:q.solution||'',solutionPage:q.solutionPage||null,keySource:q.keySource||null,keyIssue:q.keyIssue||''}))
+}
+
 // The second file is evidence for existing cuts only. It never creates questions.
 export function attachSolutions(pages,extra,subject='Auto',auto=true){
  const originals=pages.flatMap(p=>p.cuts)
