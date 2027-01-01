@@ -232,7 +232,7 @@ function ChatReview({all,refresh}){
  {msg&&<p role="status">{msg}</p>}</>}</details>
 }
 async function ensureReader(){
- if(!window.arenaPDF?.validParts)await new Promise((resolve,reject)=>{let s=document.createElement('script');s.type='module';s.src='/reader/import.mjs?v=39';s.onload=()=>window.arenaPDF?resolve():reject(Error('PDF reader unavailable. Try an updated Chrome or Safari.'));s.onerror=()=>reject(Error('PDF reader did not load. Check your connection and use an updated Chrome or Safari.'));document.head.append(s)})
+ if(!window.arenaPDF?.validParts)await new Promise((resolve,reject)=>{let s=document.createElement('script');s.type='module';s.src='/reader/import.mjs?v=40';s.onload=()=>window.arenaPDF?resolve():reject(Error('PDF reader unavailable. Try an updated Chrome or Safari.'));s.onerror=()=>reject(Error('PDF reader did not load. Check your connection and use an updated Chrome or Safari.'));document.head.append(s)})
 }
 function ImportButton({paper,open}){
  const [resume,mark]=state(false)
