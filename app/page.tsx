@@ -639,11 +639,12 @@ function PublishedKey({paper,status,refresh,replace}){
    const extra=await window.arenaPDF.read(solutionFile,{cols:0,from:1,to:0,autoKeys:false,solutionFile:true,ocr:true,subject:'Auto'},msg=>setPdfProgress('Reading solutions · '+msg))
    const found=window.arenaPDF.attachPublishedSolutions(paper.qs,extra)
    let added=0,already=0,unmatched=0
-   setKeys(current=>current.map((value,i)=>{
+   const next=keys.map((value,i)=>{
     if(paper.qs[i].pyq||value.trim()){already++;return value}
     if(found[i]?.key){added++;return found[i].key}
     unmatched++;return value
-   }))
+   })
+   setKeys(next)
    tell(added+' answers imported from the PDF. Existing and PYQ answers were kept unchanged.'+(unmatched?' '+unmatched+' questions were not matched.':'')+(already?' '+already+' existing answers were left unchanged.':'')+' Review and save the key.')
   }catch(e){tell(e.message||'Could not read this solutions PDF.')}
   finally{setPdfBusy(false);setPdfProgress('')}
