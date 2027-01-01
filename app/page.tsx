@@ -630,6 +630,24 @@ function SubjectPercentiles({id,total}){
 function PublishedKey({paper,status,refresh,replace}){
  const [keys,setKeys]=state(()=>paper.qs.map(q=>String(q.key??'')))
  const [bulk,paste]=state(''),[busy,work]=state(false),[message,tell]=state('')
+ const [solutionFile,setSolutionFile]=state(null),[pdfBusy,setPdfBusy]=state(false),[pdfProgress,setPdfProgress]=state('')
+ async function importSolutionPDF(){
+  if(!solutionFile||pdfBusy||busy)return
+  setPdfBusy(true);tell('');setPdfProgress('Loading PDF reader…')
+  try{
+   await ensureReader()
+   const extra=await window.arenaPDF.read(solutionFile,{cols:0,from:1,to:0,autoKeys:false,solutionFile:true,ocr:true,subject:'Auto'},msg=>setPdfProgress('Reading solutions · '+msg))
+   const found=window.arenaPDF.attachPublishedSolutions(paper.qs,extra)
+   let added=0,already=0,unmatched=0
+   setKeys(current=>current.map((value,i)=>{
+    if(paper.qs[i].pyq||value.trim()){already++;return value}
+    if(found[i]?.key){added++;return found[i].key}
+    unmatched++;return value
+   }))
+   tell(added+' answers imported from the PDF. Existing and PYQ answers were kept unchanged.'+(unmatched?' '+unmatched+' questions were not matched.':'')+(already?' '+already+' existing answers were left unchanged.':'')+' Review and save the key.')
+  }catch(e){tell(e.message||'Could not read this solutions PDF.')}
+  finally{setPdfBusy(false);setPdfProgress('')}
+ }
  const normalized=keys.map((k,i)=>paper.qs[i].pyq?paper.qs[i].key:normalizeKey(k,paper.qs[i]))
  const count=normalized.filter(Boolean).length
  const invalid=keys.findIndex((k,i)=>k.trim()&&!normalized[i])
@@ -648,13 +666,19 @@ function PublishedKey({paper,status,refresh,replace}){
  return <article className="lateKey">
  <h2>Answer key · {count} / {keys.length}</h2>
  <p>Students see “Result pending” until you release the key. Save partial answers anytime. Pause new attempts and wait for active timers to finish before release.</p>
- <details><summary>Paste an answer list</summary><p>One answer per question, in order. Use A–D or 1–4, AC for multiple choices, the actual number for numerical answers and a dash to skip. PYQ keys stay fixed.</p>
- <textarea rows={5} aria-label="Published paper answer list" value={bulk} onChange={e=>paste(e.target.value)}/>
- <button disabled={busy} onClick={()=>{
- const lines=bulk.trim().split(/\r?\n/)
- if(lines.length!==keys.length)return tell('Enter exactly '+keys.length+' lines.')
- setKeys(keys.map((v,i)=>paper.qs[i].pyq||!lines[i].trim()||lines[i].trim()==='-'?v:lines[i].trim()));tell('Check the answers and save the key.');paste('')
- }}>Fill answers</button></details>
+ <section className="publishedKeyPDF">
+  <h3>Import answer key from PDF</h3>
+  <p>Upload the solutions or answer-key PDF. JEE Arena matches printed question numbers and subjects, fills only blank answers, and keeps existing and fixed PYQ answers unchanged.</p>
+  <PDFPicker title="Solutions / answer-key PDF" file={solutionFile} select={setSolutionFile} busy={busy||pdfBusy} reading={pdfBusy} onRead={()=>{}}/>
+  <div className="row"><button className="blue" disabled={!solutionFile||busy||pdfBusy} onClick={importSolutionPDF}>{pdfBusy?'Reading PDF…':'Import answers from PDF'}</button>{pdfProgress&&<small role="status">{pdfProgress}</small>}</div>
+  </section>
+  <details><summary>Paste an answer list</summary><p>One answer per question, in order. Use A–D or 1–4, AC for multiple choices, the actual number for numerical answers and a dash to skip. PYQ keys stay fixed.</p>
+  <textarea rows={5} aria-label="Published paper answer list" value={bulk} onChange={e=>paste(e.target.value)}/>
+  <button disabled={busy} onClick={()=>{
+  const lines=bulk.trim().split(/\r?\n/)
+  if(lines.length!==keys.length)return tell('Enter exactly '+keys.length+' lines.')
+  setKeys(keys.map((v,i)=>paper.qs[i].pyq||!lines[i].trim()||lines[i].trim()==='-'?v:lines[i].trim()));tell('Check the answers and save the key.');paste('')
+  }}>Fill answers</button></details>
  <div className="lateGrid">{paper.qs.map((q,i)=><label key={i}>Q{i+1} · {q.pyq?'PYQ':q.num?'Number':q.multi?'Multiple':'Single'}
  <input disabled={busy||!!q.pyq} aria-invalid={!!keys[i]&&!normalized[i]} placeholder={q.num?'Value':q.multi?'AC':'A–D'} value={keys[i]} onChange={e=>{setKeys(keys.map((k,j)=>i===j?e.target.value:k));tell('')}}/></label>)}</div>
  {invalid>=0&&<p role="alert">Check the answer to Q{invalid+1}.</p>}
