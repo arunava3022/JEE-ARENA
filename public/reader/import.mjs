@@ -9,7 +9,7 @@ import {scanMetadata,recognizedWords} from './metadata.mjs?v=31'
 import {options,numericChoices} from './markers.mjs?v=38'
 import {questionTop,plainNumbers} from './boundaries.mjs'
 export {options}
-import {keyStart,inlineKey,matchKeys,attachSolutions as matchSolutions,attachPublishedSolutions as matchPublishedSolutions} from './keys.mjs?v=21'
+import {keyStart,inlineKey,matchKeys,attachSolutions as matchSolutions,attachPublishedSolutions as matchPublishedSolutions} from './keys.mjs?v=22'
 import {hasNumberedText,reconcileSequence} from './sequence.mjs?v=21'
 function attachSolutions(pages,extra,subject,auto){
  const report=auto?reconcileSequence(pages,extra):null
