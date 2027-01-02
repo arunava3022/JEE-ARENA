@@ -227,12 +227,12 @@ export async function POST(r){
  select pid,uid,name,score,"end",answers,
  rank() over(partition by pid order by score desc nulls last) ranking,
  count(score) over(partition by pid) total,
- round(avg(score) over(partition by pid),2) mean,
+ round(avg(score) over(partition by pid),2)::float8 mean,
  max(score) over(partition by pid) best,
  min(score) over(partition by pid) lowest
  from attempts where pid in (select id from papers where live>0))
  select pid,name,score,"end",uid=? mine,ranking,total,mean,best,lowest,
- round(100.0*(total-ranking+1)/nullif(total,0),2) percentile,
+ round(100.0*(total-ranking+1)/nullif(total,0),2)::float8 percentile,
  (select count(*) from jsonb_path_query(ranked.answers, 'lax $.*') as entry(item) where trim(item->>'v')<>'') attempted
  from ranked where (uid=? and ?=0) or pid=?`,u,u,+admin,active).all()).results
  const history=(await sql('select id,pid,score,"end" from practice where uid=? and pid in (select id from papers where live=3) order by rowid desc',u).all()).results

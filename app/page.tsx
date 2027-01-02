@@ -30,6 +30,7 @@ let teacherSession=""
 let queue=Promise.resolve()
 function api(op,params={}){
  const call=async()=>{const r=await fetch('/api',{signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(op==='upload'?60000:20000):undefined,method:'POST',headers:{'Content-Type':'application/json','x-teacher-session':location.search.includes('test=')?'':teacherSession,'x-student-test':(new URLSearchParams(location.search).get('test')||'').replace(/[^a-zA-Z0-9-]/g,''),'x-arena-mode':(new URLSearchParams(location.search).has('test')||new URLSearchParams(location.search).has('student'))?'student':'teacher'},body:JSON.stringify({op,classCode:new URLSearchParams(location.search).get('class'),...params})});if(r.status===403&&location.search.includes('teacher='))throw Error('Workspace locked. Reload and use your teacher password.');if(r.status===401)throw Error('Sign in to JEE Arena');if(!r.ok)throw Error('Connection failed. Reload to retry.');const x=await r.json();if(x.error)throw Error(x.error);return x}
+ if(["monitor","pulse","subjectPercentiles"].includes(op)||params.background)return call()
  queue=queue.then(call,call);return queue
 }
 function toggle(q,current,o){return q.multi?opts.filter(l=>l===o?!current.includes(l):current.includes(l)).join(''):o}
@@ -679,14 +680,14 @@ function Results({tests,done,teacher,start,refresh,focus,history,pending=[]}){
  <div>{teacher?'Highest score '+r.best+' · Lowest '+r.lowest:delta===0?'At the class average':Math.abs(delta)+' marks '+(delta>0?'above':'below')+' average'}</div></div>
  <div className="heroRank"><label>{teacher?'SUBMISSIONS':'CLASS RANK'}</label><h2>{teacher?r.total:'#'+r.ranking}<small>{teacher?'':' of '+r.total}</small></h2>{teacher?group.filter(x=>x.score===r.best).length+' at the top score':'Highest score · '+r.best}</div></div>
  {teacher?<article><h3>Score distribution</h3><small>Students grouped by percentage of total marks</small><div className="histogram">{bins.map(({n,label},i)=><div key={label}><b>{n}</b><div style={{background:['#fc5d7c','#ff9f43','#8b67fc','#3284ff','#05af91'][i],height:Math.max(3,n*110/Math.max(...bins.map(x=>x.n)))}}/><small>{label}</small></div>)}</div></article>:
- <article><div className="rings"><Ring value={(100*r.score/max).toFixed(1)+'%'} percent={100*r.score/max} caption="Score" color="#4266ff"/><Ring value={r.percentile.toFixed(2)} percent={r.percentile} caption="Class percentile" color="#9553ef"/><Ring value={r.attempted+'/'+t.n} percent={100*r.attempted/t.n} caption="Attempted" color="#00ad99"/></div>
+ <article><div className="rings"><Ring value={(100*r.score/max).toFixed(1)+'%'} percent={100*r.score/max} caption="Score" color="#4266ff"/><Ring value={Number(r.percentile).toFixed(2)} percent={r.percentile} caption="Class percentile" color="#9553ef"/><Ring value={r.attempted+'/'+t.n} percent={100*r.attempted/t.n} caption="Attempted" color="#00ad99"/></div>
  {t.live===3?<SubjectPercentiles key={t.id} id={t.id} total={r.total}/>:<p className="locked">Subject percentiles will appear when your teacher releases results.</p>}
  <div className="compare"><h3>Score comparison</h3>{[['You',r.score,'#496bff'],['Class average',r.mean,'#9156ee'],['Highest',r.best,'#08b799']].map(([l,n,c])=><div key={l}><span>{l}</span><div className="meter"><div style={{background:c,width:Math.max(0,n/max*100)+'%'}}/></div><b>{n}</b></div>)}</div>
  <Retry t={t} history={history} start={start} details/>
  {t.live===3?<button className="blue" onClick={()=>start(t.id)}>Review answers & subject accuracy</button>:<p className="locked">Your teacher will release solutions and detailed accuracy after the test closes.</p>}</article>}
  <p className="note">Class percentile is the percentage of submitted scores at or below yours on this paper. Ties share a rank. This is a classroom comparison. Official NTA scores are separate.{r.total===1?' Only one submission so far.':''}</p>
  {teacher&&<article key={t.id}><ClassReport id={t.id}/><header><h2>Leaderboard</h2><input type="search" placeholder="Search students" aria-label="Search students" value={query} onChange={e=>search(e.target.value)}/></header>
- <div className="ladder"><div><b>Rank</b><b>Student</b><b>Marks</b><b>Percentile</b></div>{group.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())).map((x,i)=><div key={i}><b className={'place p'+x.ranking}>#{x.ranking}</b><span>{x.name}</span><b>{x.score}</b><strong>{x.percentile.toFixed(2)}</strong></div>)}</div></article>}</div>
+ <div className="ladder"><div><b>Rank</b><b>Student</b><b>Marks</b><b>Percentile</b></div>{group.filter(x=>(x.name||'').toLowerCase().includes(query.toLowerCase())).map((x,i)=><div key={i}><b className={'place p'+x.ranking}>#{x.ranking}</b><span>{x.name}</span><b>{x.score}</b><strong>{Number(x.percentile).toFixed(2)}</strong></div>)}</div></article>}</div>
 }
 
 function Report({qs,entries,teacher=false}){
@@ -861,6 +862,33 @@ function ClassroomSettings({db,onSave}){
  <button disabled={busy} className="blue">{busy?'Saving…':current?'Change password':'Set student password'}</button></form>
  {error&&<p role="status">{error}</p>}</article>
 }
+function StudentAccount({name}){
+ const [mode,setMode]=state(''),[error,show]=state(''),[busy,wait]=state(false)
+ const guest=/^Student [A-F0-9]{8}$/.test(name)
+ async function send(op,fields={}){
+  if(busy)return
+  wait(true);show('')
+  try{
+   const response=await fetch('/student-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields}),signal:AbortSignal.timeout(20000)})
+   if(!response.ok)throw Error('Connection failed. Reload and try again.')
+   const answer=await response.json()
+   if(answer.error)throw Error(answer.error)
+   location.reload()
+  }catch(e){show(e.message);wait(false)}
+ }
+ return <div className="row"><small>{name}</small>
+ {guest?<><button onClick={()=>setMode('create')}>Create student ID</button><button onClick={()=>setMode('login')}>Sign in</button></>:<button disabled={busy} onClick={()=>send('logout')}>Sign out</button>}
+ {!mode&&error&&<span role="alert">{error}</span>}
+ {mode&&<div className="veil"><article role="dialog" aria-modal="true"><form onSubmit={e=>{e.preventDefault();send(mode,Object.fromEntries(new FormData(e.currentTarget)))}}>
+ <h2>{mode==='create'?'Create student ID':'Student sign in'}</h2>
+ <p>{mode==='create'?'Keep this guest’s tests and results in your account.':'Signing in replaces this guest session. Register first to keep guest results.'} One device can be signed in at a time.</p>
+ <label>Username<input name="username" autoComplete="username" required pattern="[A-Za-z0-9_]{3,30}" placeholder="3–30 letters, digits or underscores"/></label>
+ <label>Password<input name="password" type="password" required minLength={8} maxLength={64} autoComplete={mode==='create'?'new-password':'current-password'} placeholder="At least 8 characters"/></label>
+ {error&&<p role="alert">{error}</p>}
+ <button disabled={busy} className="blue">{busy?'Please wait…':mode==='create'?'Create account':'Sign in'}</button>
+ <button disabled={busy} type="button" onClick={()=>{show('');setMode('')}}>Cancel</button>
+ </form></article></div>}</div>
+}
 function ClassGate({gate}){
  const [pass,setPass]=state(''),[error,err]=state(''),[busy,wait]=state(false)
  async function submit(e){
@@ -1014,7 +1042,7 @@ function Workspace(){
  async function refresh(){
  if(document.hidden||loading)return
  loading=true
- try{const next=await api('list');if(!stopped)D(next)}
+ try{const version=navigation.current,next=await api('list',{background:true});if(!stopped&&version===navigation.current)D(next)}
  catch{/* Keep the current list during a temporary connection failure. */}
  finally{loading=false}
  }
@@ -1050,7 +1078,11 @@ function Workspace(){
  function snapshot(){return {view,search,statusFilter,scroll:window.scrollY}}
  async function home(v='Overview',restore=null){
  const serial=++navigation.current
- const data=await api('list')
+ setMenu(false)
+ if(db)M('Loading…')
+ let data
+ try{data=await api('list')}catch(e){if(serial===navigation.current)M(e.message);return}
+ if(serial===navigation.current)M('')
  if(serial!==navigation.current)return
  if(restore){
   if(!restore.editor)trail.current.pop()
@@ -1138,7 +1170,7 @@ function Workspace(){
  liveAnswers.current=a;A(a);I(i);M('Saving…');dirty.current=false;latest.current={id,a:canonical(qs,a),token:ticket.current,practiceId:run.practiceId};persist()
  }
  if(!db)return <main style={{maxWidth:650,paddingTop:'10vh'}}><section><h2><img src="/favicon.svg" width="36" height="36" alt=""/> JEE Arena</h2><h1>{msg||'Opening JEE Arena…'}</h1>{msg&&<><p>Check your connection and allow cookies to continue.</p><button className="login" onClick={()=>location.reload()}>Try again</button><a className="chooseAgain" href="/">← Choose another workspace</a></>}</section></main>
- if(db.lockedClass)return <ClassGate gate={db.lockedClass}/>
+ if(db.lockedClass)return <><StudentAccount name={db.name}/><ClassGate gate={db.lockedClass}/></>
  if(opening)return <main className="gate" role="status">Opening your paper…</main>
  const {list,rows}=db,done=rows.filter(r=>r.score!=null&&(teacher||r.mine)),mine=rows.filter(r=>r.mine),tests=list.filter(t=>teacher?t.live>=0:t.live>0),target=new URLSearchParams(location.search).get('test')
  tests.sort((a,b)=>Number(b.id===target)-Number(a.id===target))
@@ -1207,7 +1239,7 @@ function Workspace(){
  {!teacher&&<button className="bottom" onClick={()=>location.assign('/')}><LayoutDashboard/>Switch workspace</button>}
  {teacher&&<>{list.some(t=>!t.locked)&&<button onClick={closePaper}><LockKeyhole/>Close paper</button>}<button onClick={lock}><LockKeyhole/>Exit workspace</button></>}
  {db.admin&&!target&&<button className="bottom" onClick={()=>{window.open('https://jee-arena-students.arunava3022.workers.dev/?student=1','_blank','noopener,noreferrer')}}><GraduationCap/>{'Student preview'}</button>}</aside>
- <main>{!pdfOpen&&view!=='PYQ Arena'&&(p||trail.current.length||view!==(target?'Tests':'Overview'))?<button disabled={busy} onClick={back}>← Back to {picking||q?'editor':(p?origin.current?.view:trail.current.at(-1)?.view)||(target?'Tests':'Overview')}</button>:null}<header><strong>{teacher?'Teacher':'Student'} workspace　/　{p?'Test editor':view}</strong><div className="row">{themeButton}<span className="avatar">{db.name[0]}</span>{db.publicStudent?<small title="Use this browser to keep your progress">{db.name}</small>:db.sharedPortal?<button onClick={lock}>Sign out</button>:<a target="_top" href="/cdn-cgi/access/logout">Sign out</a>}</div></header>
+ <main>{!pdfOpen&&view!=='PYQ Arena'&&(p||trail.current.length||view!==(target?'Tests':'Overview'))?<button disabled={busy} onClick={back}>← Back to {picking||q?'editor':(p?origin.current?.view:trail.current.at(-1)?.view)||(target?'Tests':'Overview')}</button>:null}<header><strong>{teacher?'Teacher':'Student'} workspace　/　{p?'Test editor':view}</strong><div className="row">{themeButton}<span className="avatar">{db.name[0]}</span>{db.publicStudent?<StudentAccount name={db.name}/>:db.sharedPortal?<button onClick={lock}>Sign out</button>:<a target="_top" href="/cdn-cgi/access/logout">Sign out</a>}</div></header>
  {sharing&&teacher&&<ShareTest test={sharing} close={()=>share(null)}/>}
  {pending?.purge&&<PurgeConfirm paper={pending} busy={busy} cancel={()=>Pending(null)} confirm={()=>change(pending,'purge')}/>}
  {pending&&!pending.purge&&<div className="veil"><article role="alertdialog" aria-modal="true" aria-label="Delete test"><h2>Move “{pending.title}” to Trash?</h2><p>Students will lose access. Questions and results stay saved. Restored papers return paused unless solutions were already released. Drafts remain drafts.</p><div className="row"><button autoFocus disabled={busy} onClick={()=>Pending(null)}>Cancel</button><button className="danger" disabled={busy} onClick={()=>change(pending,'delete')}><Trash2/>Move to Trash</button></div></article></div>}

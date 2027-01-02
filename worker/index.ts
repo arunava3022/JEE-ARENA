@@ -16,7 +16,7 @@ const worker = {
         if (result instanceof Response) return result;
         request = result;
       } else {
-      const student = await studentRequest(request);
+      const student = await studentRequest(request,env);
       if (student instanceof Response) return student;
       request = student.request;
       cookie = student.cookie;
